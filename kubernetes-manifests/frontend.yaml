@@ -63,8 +63,6 @@ spec:
             value: "shippingservice:50051"
           - name: CHECKOUT_SERVICE_ADDR
             value: "checkoutservice:5050"
-          - name: ORDER_SERVICE_ADDR
-            value: "orderservice:5250"
           - name: AD_SERVICE_ADDR
             value: "adservice:9555"
           - name: ENV_PLATFORM

@@ -70,7 +70,7 @@ type checkoutService struct {
 	shippingSvcAddr       string
 	emailSvcAddr          string
 	paymentSvcAddr        string
-	orderSvcAddr          string // optional; when set, persists orders via orderservice (CreateOrder)
+	orderSvcAddr          string // optional; when set, persists orders via OrderService/CreateOrder
 }
 
 func main() {
@@ -425,12 +425,12 @@ func (cs *checkoutService) sendOrderConfirmation(ctx context.Context, email stri
 
 func (cs *checkoutService) persistOrder(ctx context.Context, req *pb.PlaceOrderRequest, orderResult *pb.OrderResult, txID string) {
 	if cs.orderSvcAddr == "" {
-		log.Warn("ORDER_SERVICE_ADDR not set; order not persisted to orderservice")
+		log.Warn("ORDER_SERVICE_ADDR not set; skipping CreateOrder persistence")
 		return
 	}
 	conn, err := grpc.DialContext(ctx, cs.orderSvcAddr, grpc.WithInsecure(), grpc.WithStatsHandler(&ocgrpc.ClientHandler{}))
 	if err != nil {
-		log.Errorf("[CreateOrder] dial orderservice: %v", err)
+		log.Errorf("[CreateOrder] dial ORDER_SERVICE_ADDR: %v", err)
 		return
 	}
 	defer conn.Close()

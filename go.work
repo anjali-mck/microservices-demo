@@ -4,5 +4,4 @@ use (
 	./src/authservice
 	./src/checkoutservice
 	./src/frontend
-	./src/orderservice
 )

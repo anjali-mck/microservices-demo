@@ -27,7 +27,7 @@ This script:
 - Add the service to the `SERVICES` port-forward list: `<name>:<cluster-port>:<local-port>`
 - Add the `*_SERVICE_ADDR` env var to the `go run .` invocation
 
-`orderservice` is already port-forwarded (`orderservice:5250:5250`). `run-frontend-local.sh` sets **`ORDER_SERVICE_ADDR=127.0.0.1:5250`** for **`GET /orders`** (`ListOrders`). In-cluster: **`kubernetes-manifests/frontend.yaml`** defines **`ORDER_SERVICE_ADDR=orderservice:5250`**.
+**Order history** (`GET /orders`, etc.) uses gRPC **`OrderService`** when **`ORDER_SERVICE_ADDR`** is set. Otherwise the frontend returns **503** for those routes. **`run-frontend-local.sh`** does not set it; export it manually if you point at an external OrderService.
 
 ### Single-service Skaffold build
 
@@ -66,14 +66,6 @@ grpcurl -plaintext -proto pb/demo.proto \
   -d '{"username":"testuser"}' \
   localhost:5150 hipstershop.AuthService/Login
 
-# OrderService — CreateOrder
-grpcurl -plaintext -proto pb/demo.proto \
-  -d '{"user_id":"u1","email":"t@t.com","order_result":{"order_id":"o1","shipping_tracking_id":"TRK1","shipping_cost":{"currency_code":"USD","units":8,"nanos":990000000},"shipping_address":{"street_address":"123 Main","city":"NYC","state":"NY","country":"US","zip_code":10001},"items":[{"item":{"product_id":"OLJCESPC7Z","quantity":1},"cost":{"currency_code":"USD","units":19,"nanos":990000000}}]},"currency_code":"USD","payment_method":"Visa 4242","transaction_id":"txn1"}' \
-  localhost:5250 hipstershop.OrderService/CreateOrder
-
-# OrderService — ListOrders / GetOrder
-grpcurl -plaintext -proto pb/demo.proto -d '{"user_id":"u1"}' localhost:5250 hipstershop.OrderService/ListOrders
-grpcurl -plaintext -proto pb/demo.proto -d '{"order_id":"o1","user_id":"u1"}' localhost:5250 hipstershop.OrderService/GetOrder
 ```
 
 ### Verify non-empty responses

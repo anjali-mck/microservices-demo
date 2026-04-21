@@ -11,7 +11,6 @@ Do NOT assume all services use the same technology.
 |---------|----------|---------|-------|
 | `frontend` | Go 1.25+ | Container | `go build` |
 | `authservice` | Go 1.25+ | Container | `go build` |
-| `orderservice` | Go 1.25+ | Container | `go build` |
 | `cartservice` | C# (.NET 8) | Container | `dotnet build` |
 | `productcatalogservice` | Go 1.25+ | Container | `go build` |
 | `currencyservice` | Node.js 20 LTS | Container | npm |
@@ -38,7 +37,7 @@ Do NOT assume all services use the same technology.
 - **Service Mesh**: Istio (optional — `istio-manifests/`)
 - **Manifests**: `kubernetes-manifests/` — Deployment, Service, ConfigMap per service
 - **Redis**: Used by `cartservice` for cart storage (Kubernetes Deployment)
-- **PostgreSQL**: Used by `authservice` and `orderservice` for persistent storage (Kubernetes Deployments)
+- **PostgreSQL**: Used by `authservice` for persistent storage (Kubernetes Deployment)
 - **CI/CD**: GitHub Actions (`.github/workflows/`)
 
 ## Observability Stack
@@ -77,7 +76,6 @@ src/
   checkoutservice/         — Go checkout orchestrator
   recommendationservice/   — Python recommendations
   authservice/             — Go user authentication + PostgreSQL
-  orderservice/            — Go order management + PostgreSQL
   adservice/               — Java contextual ads
   loadgenerator/           — Python/Locust load gen
 ```
@@ -113,7 +111,6 @@ kubectl port-forward svc/frontend 8080:80
 | `checkoutservice` | 5050 | gRPC |
 | `recommendationservice` | 8080 | gRPC |
 | `authservice` | 5150 | gRPC |
-| `orderservice` | 5250 | gRPC |
 | `adservice` | 9555 | gRPC |
 
 ¹ `paymentservice` and `shippingservice` share port 50051 — this is safe because they run in separate pods. New services must NOT reuse this port.

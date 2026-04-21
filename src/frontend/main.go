@@ -83,9 +83,6 @@ type frontendServer struct {
 
 	authSvcAddr string
 	authSvcConn *grpc.ClientConn
-
-	orderSvcAddr string
-	orderSvcConn *grpc.ClientConn
 }
 
 func main() {
@@ -130,7 +127,6 @@ func main() {
 	mustMapEnv(&svc.shippingSvcAddr, "SHIPPING_SERVICE_ADDR")
 	mustMapEnv(&svc.adSvcAddr, "AD_SERVICE_ADDR")
 	svc.authSvcAddr = os.Getenv("AUTH_SERVICE_ADDR")
-	svc.orderSvcAddr = os.Getenv("ORDER_SERVICE_ADDR")
 
 	mustConnGRPC(ctx, &svc.currencySvcConn, svc.currencySvcAddr)
 	mustConnGRPC(ctx, &svc.productCatalogSvcConn, svc.productCatalogSvcAddr)
@@ -141,9 +137,6 @@ func main() {
 	mustConnGRPC(ctx, &svc.adSvcConn, svc.adSvcAddr)
 	if svc.authSvcAddr != "" {
 		mustConnGRPC(ctx, &svc.authSvcConn, svc.authSvcAddr)
-	}
-	if svc.orderSvcAddr != "" {
-		mustConnGRPC(ctx, &svc.orderSvcConn, svc.orderSvcAddr)
 	}
 
 	r := mux.NewRouter()
@@ -158,9 +151,6 @@ func main() {
 	r.HandleFunc("/register", svc.registerHandler).Methods(http.MethodGet, http.MethodHead, http.MethodPost)
 	r.HandleFunc("/login", svc.loginHandler).Methods(http.MethodGet, http.MethodHead, http.MethodPost)
 	r.HandleFunc("/logout", svc.logoutHandler).Methods(http.MethodGet)
-	r.HandleFunc("/orders/{id}", svc.orderDetailHandler).Methods(http.MethodGet, http.MethodHead)
-	r.HandleFunc("/orders/{id}/cancel", svc.cancelOrderHandler).Methods(http.MethodPost)
-	r.HandleFunc("/orders", svc.orderHistoryHandler).Methods(http.MethodGet, http.MethodHead)
 	r.HandleFunc("/cart/checkout", svc.placeOrderHandler).Methods(http.MethodPost)
 	r.PathPrefix("/static/").Handler(http.StripPrefix("/static/", http.FileServer(http.Dir("./static/"))))
 	r.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "User-agent: *\nDisallow: /") })

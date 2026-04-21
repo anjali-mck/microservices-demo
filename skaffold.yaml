@@ -40,8 +40,6 @@ build:
     context: src/adservice
   - image: authservice
     context: src/authservice
-  - image: orderservice
-    context: src/orderservice
   tagPolicy:
     gitCommit: {}
 deploy:
@@ -54,7 +52,6 @@ deploy:
     - ./kubernetes-manifests/checkoutservice.yaml
     - ./kubernetes-manifests/currencyservice.yaml
     - ./kubernetes-manifests/emailservice.yaml
-    - ./kubernetes-manifests/orderservice.yaml
     - ./kubernetes-manifests/paymentservice.yaml
     - ./kubernetes-manifests/productcatalogservice.yaml
     - ./kubernetes-manifests/recommendationservice.yaml

@@ -29,7 +29,6 @@
     <link rel="stylesheet" type="text/css" href="/static/styles/styles.css">
     <link rel="stylesheet" type="text/css" href="/static/styles/cart.css">
     <link rel="stylesheet" type="text/css" href="/static/styles/order.css">
-    <link rel="stylesheet" type="text/css" href="/static/styles/orders.css">
     <link rel='shortcut icon' type='image/x-icon' href='/static/favicon.ico' />
 </head>
 
@@ -69,7 +68,6 @@
                 </form>
                 <div class="controls d-flex align-items-center">
                     {{ if $.username }}
-                    <a href="/orders" class="ob-nav-orders mr-3 {{ if $.nav_orders_active }}ob-nav-orders--active{{ end }}">My Orders</a>
                     <span class="text-light mr-3">Hi, {{ $.username }}</span>
                     <a href="/logout" class="text-light mr-3" style="text-decoration: underline;">Logout</a>
                     {{ else }}

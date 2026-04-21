@@ -110,8 +110,6 @@ trap cleanup EXIT INT TERM
 # listen port, so we forward it to a different local port.
 RECO_LOCAL_PORT=8085
 
-# When developing orderservice on the host (./scripts/run-orderservice-local.sh), set
-# SKIP_ORDER_SERVICE_PF=1 so 127.0.0.1:5250 is not bound to the cluster pod.
 SERVICES="productcatalogservice:3550:3550
 currencyservice:7000:7000
 cartservice:7070:7070
@@ -120,11 +118,6 @@ checkoutservice:5050:5050
 shippingservice:50051:50051
 adservice:9555:9555
 authservice:5150:5150"
-if [[ "${SKIP_ORDER_SERVICE_PF:-}" != "1" ]]; then
-  SERVICES="${SERVICES}"$'\n'"orderservice:5250:5250"
-else
-  echo "==> SKIP_ORDER_SERVICE_PF=1: orderservice must listen on 127.0.0.1:5250 (e.g. ./scripts/run-orderservice-local.sh)"
-fi
 
 echo "==> Setting up port-forwards to backend services..."
 for entry in $SERVICES; do
@@ -164,16 +157,6 @@ warn_if_port_closed 5050 checkoutservice
 warn_if_port_closed 50051 shippingservice
 warn_if_port_closed 9555 adservice
 warn_if_port_closed 5150 authservice
-if [[ "${SKIP_ORDER_SERVICE_PF:-}" == "1" ]]; then
-  if ! (echo >/dev/tcp/127.0.0.1/5250) &>/dev/null; then
-    echo ""
-    echo "WARNING: 127.0.0.1:5250 (local orderservice) is not accepting connections."
-    echo "  - Run in another terminal: ./scripts/run-orderservice-local.sh"
-    echo ""
-  fi
-else
-  warn_if_port_closed 5250 orderservice
-fi
 
 echo ""
 echo "==> Starting frontend on http://127.0.0.1:$LOCAL_PORT"
@@ -193,7 +176,6 @@ exec env \
   SHIPPING_SERVICE_ADDR="127.0.0.1:50051" \
   AD_SERVICE_ADDR="127.0.0.1:9555" \
   AUTH_SERVICE_ADDR="127.0.0.1:5150" \
-  ORDER_SERVICE_ADDR="127.0.0.1:5250" \
   DISABLE_TRACING=1 \
   DISABLE_PROFILER=1 \
   go run .
