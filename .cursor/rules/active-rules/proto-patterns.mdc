@@ -1,0 +1,243 @@
+# Protocol Buffer & gRPC Service Patterns
+
+## Proto File: pb/demo.proto
+
+The single authoritative contract file for all service interfaces is `pb/demo.proto`.
+All changes to service APIs MUST start here.
+
+## Current Service Definitions (Reference)
+
+```protobuf
+// Product Catalog Service
+service ProductCatalogService {
+  rpc ListProducts(Empty) returns (ListProductsResponse) {}
+  rpc GetProduct(GetProductRequest) returns (Product) {}
+  rpc SearchProducts(SearchProductsRequest) returns (SearchProductsResponse) {}
+}
+
+// Shopping Cart Service
+service CartService {
+  rpc AddItem(AddItemRequest) returns (Empty) {}
+  rpc GetCart(GetCartRequest) returns (Cart) {}
+  rpc EmptyCart(EmptyCartRequest) returns (Empty) {}
+}
+
+// Checkout Service
+service CheckoutService {
+  rpc PlaceOrder(PlaceOrderRequest) returns (PlaceOrderResponse) {}
+}
+
+// Currency Service
+service CurrencyService {
+  rpc GetSupportedCurrencies(Empty) returns (GetSupportedCurrenciesResponse) {}
+  rpc Convert(CurrencyConversionRequest) returns (Money) {}
+}
+
+// Payment Service
+service PaymentService {
+  rpc Charge(ChargeRequest) returns (ChargeResponse) {}
+}
+
+// Shipping Service
+service ShippingService {
+  rpc GetQuote(GetQuoteRequest) returns (GetQuoteResponse) {}
+  rpc ShipOrder(ShipOrderRequest) returns (ShipOrderResponse) {}
+}
+
+// Email Service
+service EmailService {
+  rpc SendOrderConfirmation(SendOrderConfirmationRequest) returns (Empty) {}
+}
+
+// Recommendation Service
+service RecommendationService {
+  rpc ListRecommendations(ListRecommendationsRequest) returns (ListRecommendationsResponse) {}
+}
+
+// Ad Service
+service AdService {
+  rpc GetAds(AdRequest) returns (AdResponse) {}
+}
+```
+
+## Common Message Types (Reference)
+
+```protobuf
+// Money — used for all monetary values
+message Money {
+  string currency_code = 1;  // ISO 4217 currency code e.g. "USD"
+  int64 units = 2;            // Whole units e.g. 3 for $3.12
+  int32 nanos = 3;            // Nano units e.g. 120_000_000 for $3.12
+}
+
+// Address — used for shipping
+message Address {
+  string street_address = 1;
+  string city = 2;
+  string state = 3;
+  string country = 4;
+  int32 zip_code = 5;
+}
+
+// Cart item
+message CartItem {
+  string product_id = 1;
+  int32 quantity = 2;
+}
+
+// Full product
+message Product {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  string picture = 4;
+  Money price_usd = 5;
+  repeated string categories = 6;
+}
+```
+
+## Adding a New RPC Method
+
+### Step 1: Update pb/demo.proto
+
+```protobuf
+// Add to the relevant service block
+service ProductCatalogService {
+  rpc ListProducts(Empty) returns (ListProductsResponse) {}
+  rpc GetProduct(GetProductRequest) returns (Product) {}
+  rpc SearchProducts(SearchProductsRequest) returns (SearchProductsResponse) {}
+  // NEW: Add new method here
+  rpc GetProductsByCategory(GetProductsByCategoryRequest) returns (ListProductsResponse) {}
+}
+
+// Add new message types (with new field numbers — never reuse)
+message GetProductsByCategoryRequest {
+  string category = 1;
+}
+```
+
+### Step 2: Regenerate Go Stubs
+
+```bash
+# From repo root
+protoc -I pb/ \
+       --go_out=. --go_opt=paths=source_relative \
+       --go-grpc_out=. --go-grpc_opt=paths=source_relative \
+       pb/demo.proto
+```
+
+### Step 3: Implement in Service
+
+```go
+// Implement the new method in the service
+func (ps *productCatalog) GetProductsByCategory(
+    ctx context.Context,
+    req *pb.GetProductsByCategoryRequest,
+) (*pb.ListProductsResponse, error) {
+    if req.Category == "" {
+        return nil, status.Error(codes.InvalidArgument, "category is required")
+    }
+    var products []*pb.Product
+    for _, p := range ps.mustGetCatalog() {
+        for _, c := range p.Categories {
+            if strings.EqualFold(c, req.Category) {
+                products = append(products, p)
+                break
+            }
+        }
+    }
+    return &pb.ListProductsResponse{Products: products}, nil
+}
+```
+
+### Step 4: Register in server setup
+
+```go
+// In main.go or server.go
+pb.RegisterProductCatalogServiceServer(grpcServer, &productCatalog{})
+```
+
+## Backward Compatibility Checklist
+
+Before changing `pb/demo.proto`, verify:
+
+- [ ] No existing field numbers removed or changed
+- [ ] No field types changed
+- [ ] No service method names changed (causes breaking change)
+- [ ] New fields use new field numbers (never reuse reserved numbers)
+- [ ] Breaking changes documented in PR description
+- [ ] All services using the changed message type are updated
+
+## Proto for Other Languages
+
+Each non-Go service imports and compiles `pb/demo.proto` as part of its Dockerfile.
+
+### Node.js (dynamic loading at runtime)
+
+```javascript
+const grpc = require('@grpc/grpc-js');
+const protoLoader = require('@grpc/proto-loader');
+
+const PROTO_PATH = path.join(__dirname, '/proto/demo.proto');
+const packageDefinition = protoLoader.loadSync(PROTO_PATH, {
+    keepCase: true,
+    longs: String,
+    enums: String,
+    defaults: true,
+    oneofs: true,
+});
+const protoDescriptor = grpc.loadPackageDefinition(packageDefinition);
+const hipstershop = protoDescriptor.hipstershop;
+```
+
+### Python (pre-generated stubs)
+
+```bash
+# Generate Python stubs
+python -m grpc_tools.protoc \
+    -I pb/ \
+    --python_out=src/recommendationservice/ \
+    --grpc_python_out=src/recommendationservice/ \
+    pb/demo.proto
+```
+
+### C# (NuGet package with Grpc.Tools)
+
+```xml
+<!-- In .csproj -->
+<Protobuf Include="Protos\demo.proto" GrpcServices="Server" />
+```
+
+## Health Check Protocol
+
+All gRPC services MUST implement the gRPC health check protocol:
+
+```go
+// Go: register health check service
+import "google.golang.org/grpc/health/grpc_health_v1"
+
+healthServer := health.NewServer()
+healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
+grpc_health_v1.RegisterHealthServer(grpcServer, healthServer)
+```
+
+```javascript
+// Node.js health check
+const health = require('grpc-health-check');
+const healthImpl = new health.Implementation({
+    '': health.servingStatus.SERVING,
+});
+```
+
+## Best Practices
+
+1. **One proto file**: Keep all definitions in `pb/demo.proto` — don't split into multiple files
+2. **Proto first**: Approve proto changes before any implementation
+3. **Commit generated code**: Always commit regenerated `genproto/` stubs
+4. **Meaningful names**: RPC methods should be verb-noun (`GetCart`, `PlaceOrder`)
+5. **Reuse common types**: Use `Money` for monetary values, `Address` for locations
+6. **Import Empty**: Use `google.protobuf.Empty` for empty request/response
+7. **Required fields via validation**: Proto3 has no required fields — validate in handler
+8. **Enum zero value**: First enum value should be `UNSPECIFIED` or `UNKNOWN` (proto3 default)
+9. **Comment complex messages**: Document non-obvious fields with `//` comments
+10. **Versioning via field addition**: Add fields, never remove — consumers ignore unknown fields

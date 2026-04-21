@@ -1,0 +1,262 @@
+# Observability Patterns — OpenCensus, Tracing & Logging
+
+## Overview
+
+The Online Boutique uses **OpenCensus** for distributed tracing across all services.
+Every service MUST propagate trace context on all gRPC calls.
+
+## OpenCensus Setup by Language
+
+### Go Services
+
+```go
+import (
+    "go.opencensus.io/plugin/ocgrpc"
+    "go.opencensus.io/trace"
+    "go.opencensus.io/stats/view"
+    "contrib.go.opencensus.io/exporter/jaeger"
+    "contrib.go.opencensus.io/exporter/stackdriver"
+)
+
+func initTracing() {
+    // Skip tracing if disabled
+    if os.Getenv("DISABLE_TRACING") != "" {
+        log.Println("Tracing disabled.")
+        return
+    }
+
+    // Use Jaeger exporter for local dev
+    if addr := os.Getenv("JAEGER_SERVICE_ADDR"); addr != "" {
+        exporter, err := jaeger.NewExporter(jaeger.Options{
+            CollectorEndpoint: fmt.Sprintf("http://%s/api/traces", addr),
+            ServiceName:       "productcatalogservice",
+        })
+        if err != nil {
+            log.Fatalf("failed to create Jaeger exporter: %v", err)
+        }
+        trace.RegisterExporter(exporter)
+        log.Println("Jaeger tracing enabled.")
+        return
+    }
+
+    // Fallback to Stackdriver on GCP
+    exporter, err := stackdriver.NewExporter(stackdriver.Options{})
+    if err != nil {
+        log.Printf("failed to initialize Stackdriver exporter: %v", err)
+        return
+    }
+    trace.RegisterExporter(exporter)
+    log.Println("Stackdriver tracing enabled.")
+}
+
+// Use ocgrpc for server and client interceptors
+grpcServer := grpc.NewServer(grpc.StatsHandler(&ocgrpc.ServerHandler{}))
+conn, err := grpc.DialContext(ctx, addr, grpc.WithStatsHandler(&ocgrpc.ClientHandler{}))
+```
+
+### Node.js Services
+
+```javascript
+const { plugin } = require('@opencensus/instrumentation-grpc');
+const tracing = require('@opencensus/nodejs');
+const {StackdriverTraceExporter} = require('@opencensus/exporter-stackdriver');
+const {JaegerTraceExporter} = require('@opencensus/exporter-jaeger');
+
+function initTracing() {
+    if (process.env.DISABLE_TRACING) {
+        console.log('Tracing disabled.');
+        return;
+    }
+
+    let exporter;
+    if (process.env.JAEGER_SERVICE_ADDR) {
+        exporter = new JaegerTraceExporter({
+            host: process.env.JAEGER_SERVICE_ADDR,
+            serviceName: 'currencyservice',
+        });
+    } else {
+        exporter = new StackdriverTraceExporter({projectId: process.env.GOOGLE_CLOUD_PROJECT});
+    }
+
+    tracing.start({ exporter, plugins: { grpc: plugin } });
+    console.log('Tracing initialized.');
+}
+```
+
+### Python Services
+
+```python
+from opencensus.trace.samplers import AlwaysOnSampler
+from opencensus.trace.tracer import Tracer
+from opencensus.ext.grpc import server_interceptor
+from opencensus.ext.jaeger.trace_exporter import JaegerExporter
+
+def init_tracing():
+    if os.environ.get('DISABLE_TRACING'):
+        print("Tracing disabled.")
+        return None
+
+    jaeger_addr = os.environ.get('JAEGER_SERVICE_ADDR')
+    if jaeger_addr:
+        host, port = jaeger_addr.split(':')
+        exporter = JaegerExporter(
+            service_name="recommendationservice",
+            host_name=host,
+            port=int(port),
+        )
+    else:
+        from opencensus.ext.stackdriver import trace_exporter as stackdriver_exporter
+        exporter = stackdriver_exporter.StackdriverExporter()
+
+    return server_interceptor.OpenCensusServerInterceptor(
+        AlwaysOnSampler(),
+        exporter=exporter
+    )
+```
+
+## Structured Logging Conventions
+
+### Log Levels
+
+| Level | When to Use |
+|-------|-------------|
+| DEBUG | Detailed diagnostic info (dev only, never in prod images) |
+| INFO/LOG | Normal operations: service start, request handled, cache hit |
+| WARN | Expected but noteworthy: item not found, retry attempt, cache miss |
+| ERROR | Unexpected failures: dependency unavailable, internal error |
+
+### Go Logging
+
+```go
+// Use structured fields for context
+log.Printf("[productcatalogservice] started on port :%s", port)
+log.Printf("[productcatalogservice] product found: id=%q name=%q", p.Id, p.Name)
+log.Printf("[productcatalogservice] WARN product not found: id=%q", req.Id)
+log.Printf("[productcatalogservice] ERROR failed to load catalog: %v", err)
+
+// NEVER log PII
+log.Printf("user %s checked out", userID)      // OK — session ID, not name
+log.Printf("sending email to %s", email)        // BAD — email is PII
+log.Printf("charging card ending in %s", last4) // BAD — card info is PII
+```
+
+### Node.js Logging (pino preferred)
+
+```javascript
+const pino = require('pino');
+const logger = pino({ name: 'currencyservice', level: 'info' });
+
+logger.info({ currency: req.toCurrencyCode }, 'currency conversion requested');
+logger.warn({ supported: supportedCodes }, 'unsupported currency requested');
+logger.error({ err }, 'conversion failed');
+
+// NEVER log PII
+logger.info({ userId }, 'cart updated');         // OK — session ID
+logger.info({ email }, 'confirmation sent');     // BAD — email is PII
+```
+
+### Python Logging
+
+```python
+import logging
+import structlog
+
+logger = structlog.get_logger()
+
+logger.info("product catalog loaded", count=len(products))
+logger.warning("product not found", product_id=req.id)
+logger.error("failed to get catalog", exc_info=True)
+
+# For plain logging
+logging.basicConfig(level=logging.INFO)
+log = logging.getLogger(__name__)
+log.info("recommendation service started on port %s", port)
+```
+
+## Health Check Endpoint
+
+Every gRPC service MUST implement the gRPC health check protocol.
+`grpc_health_probe` is used for Kubernetes liveness and readiness probes.
+
+### Go Health Check
+
+```go
+import (
+    "google.golang.org/grpc/health"
+    "google.golang.org/grpc/health/grpc_health_v1"
+)
+
+// Register health server
+healthServer := health.NewServer()
+healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
+grpc_health_v1.RegisterHealthServer(grpcServer, healthServer)
+```
+
+### Node.js Health Check
+
+```javascript
+const health = require('grpc-health-check');
+const statusMap = {
+    '': health.servingStatus.SERVING,
+    'hipstershop.CurrencyService': health.servingStatus.SERVING,
+};
+const healthImpl = new health.Implementation(statusMap);
+server.addService(health.service, healthImpl);
+```
+
+### Python Health Check
+
+```python
+from grpc_health.v1 import health, health_pb2, health_pb2_grpc
+
+health_servicer = health.HealthServicer()
+health_pb2_grpc.add_HealthServicer_to_server(health_servicer, server)
+health_servicer.set('', health_pb2.HealthCheckResponse.SERVING)
+```
+
+### C# Health Check
+
+```csharp
+// Add to service registration
+services.AddGrpcHealthChecks();
+
+// In Configure
+app.MapGrpcHealthChecksService();
+```
+
+## Environment Variables for Observability
+
+```
+DISABLE_TRACING=1       — Disables OpenCensus tracing entirely
+DISABLE_PROFILER=1      — Disables GCP profiler
+JAEGER_SERVICE_ADDR     — host:port of Jaeger collector (local dev)
+GOOGLE_CLOUD_PROJECT    — GCP project ID (for Stackdriver)
+```
+
+## Tracing Best Practices
+
+1. **Always pass ctx**: Pass the incoming `ctx` to all downstream gRPC calls
+2. **Instrument handlers**: Register `ocgrpc.ServerHandler` on all gRPC servers
+3. **Instrument clients**: Register `ocgrpc.ClientHandler` on all gRPC connections
+4. **Disable via env**: Guard tracing setup with `DISABLE_TRACING` check
+5. **Local vs GCP**: Use Jaeger for local dev; Stackdriver exports automatically on GCP
+6. **No trace in tests**: Skip tracing setup in unit tests to avoid side effects
+
+## Frontend Metrics Endpoint
+
+The `frontend` service exposes Prometheus-format metrics at `/metrics`:
+
+```go
+// Already configured via ocgrpc and HTTP handler
+// Access at http://localhost:8080/metrics when port-forwarded
+```
+
+## Best Practices
+
+1. **Trace all gRPC calls**: Every server handler and client dial needs trace interceptors
+2. **Structured logs**: Use key=value format or JSON — avoid unstructured `fmt.Println`
+3. **Log service name**: Always include service name in log output for multi-service filtering
+4. **No PII in logs**: No email, card numbers, phone numbers, user names
+5. **Appropriate log levels**: Don't log everything at ERROR; use WARN for expected conditions
+6. **Health check in every service**: Required for Kubernetes probes to work correctly
+7. **Propagate trace context**: Always pass `ctx` to downstream calls — never `context.Background()`

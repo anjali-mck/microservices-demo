@@ -1,0 +1,5 @@
+#
+# Generated for Locust 2.x (replaces unmaintainable locustio 0.13 / gevent 1.4 stack on modern Python).
+# To regenerate with full pins: pip-compile --output-file requirements.txt requirements.in
+#
+locust>=2.31,<3

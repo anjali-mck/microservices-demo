@@ -1,0 +1,497 @@
+# Unit Testing Patterns — Polyglot gRPC Services
+
+## Overview
+
+Each service has its own testing framework. Tests MUST cover:
+- All gRPC handler methods (happy path + error paths)
+- Business logic functions
+- Mock all external gRPC dependencies
+
+---
+
+## Go Testing Patterns (frontend, productcatalogservice, checkoutservice, shippingservice)
+
+### File Naming
+
+```
+server.go         → server_test.go
+handlers.go       → handlers_test.go
+```
+
+### Basic Handler Test
+
+```go
+package main
+
+import (
+    "context"
+    "testing"
+
+    "github.com/stretchr/testify/assert"
+    "github.com/stretchr/testify/require"
+    pb "github.com/GoogleCloudPlatform/microservices-demo/src/checkoutservice/genproto"
+)
+
+func TestGetProduct_Success(t *testing.T) {
+    catalog := &productCatalog{}
+    // Preload test data
+    catalog.products = testProducts()
+
+    resp, err := catalog.GetProduct(context.Background(), &pb.GetProductRequest{Id: "OLJCESPC7Z"})
+    require.NoError(t, err)
+    assert.Equal(t, "OLJCESPC7Z", resp.Id)
+    assert.NotEmpty(t, resp.Name)
+}
+
+func TestGetProduct_NotFound(t *testing.T) {
+    catalog := &productCatalog{}
+    catalog.products = testProducts()
+
+    _, err := catalog.GetProduct(context.Background(), &pb.GetProductRequest{Id: "NONEXISTENT"})
+    require.Error(t, err)
+    assert.Contains(t, err.Error(), "no product with ID")
+}
+
+func TestGetProduct_EmptyID(t *testing.T) {
+    catalog := &productCatalog{}
+
+    _, err := catalog.GetProduct(context.Background(), &pb.GetProductRequest{Id: ""})
+    require.Error(t, err)
+    // Expect INVALID_ARGUMENT
+    st, ok := status.FromError(err)
+    assert.True(t, ok)
+    assert.Equal(t, codes.InvalidArgument, st.Code())
+}
+```
+
+### Mocking gRPC Clients in Go
+
+Define interfaces to make downstream clients testable:
+
+```go
+// Define interface matching the generated gRPC client
+type CartServiceClient interface {
+    GetCart(ctx context.Context, req *pb.GetCartRequest, opts ...grpc.CallOption) (*pb.Cart, error)
+    EmptyCart(ctx context.Context, req *pb.EmptyCartRequest, opts ...grpc.CallOption) (*pb.Empty, error)
+}
+
+// Inject via constructor
+type checkoutService struct {
+    cartSvc     CartServiceClient
+    productSvc  pb.ProductCatalogServiceClient
+    // ...
+}
+
+// Mock for testing
+type mockCartService struct {
+    cart *pb.Cart
+    err  error
+}
+
+func (m *mockCartService) GetCart(_ context.Context, _ *pb.GetCartRequest, _ ...grpc.CallOption) (*pb.Cart, error) {
+    return m.cart, m.err
+}
+
+// Test using mock
+func TestPlaceOrder_EmptyCart(t *testing.T) {
+    svc := &checkoutService{
+        cartSvc: &mockCartService{
+            cart: &pb.Cart{Items: []*pb.CartItem{}},
+        },
+    }
+    _, err := svc.PlaceOrder(context.Background(), validRequest())
+    assert.Error(t, err)
+}
+```
+
+### Table-Driven Tests (Go Best Practice)
+
+```go
+func TestSearchProducts(t *testing.T) {
+    catalog := newTestCatalog()
+
+    tests := []struct {
+        name     string
+        query    string
+        wantLen  int
+        wantErr  bool
+        errCode  codes.Code
+    }{
+        {
+            name:    "matches by name",
+            query:   "sunglasses",
+            wantLen: 1,
+        },
+        {
+            name:    "empty query",
+            query:   "",
+            wantErr: true,
+            errCode: codes.InvalidArgument,
+        },
+        {
+            name:    "no matches returns empty",
+            query:   "xyznotexists",
+            wantLen: 0,
+        },
+    }
+
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            resp, err := catalog.SearchProducts(context.Background(),
+                &pb.SearchProductsRequest{Query: tt.query})
+
+            if tt.wantErr {
+                require.Error(t, err)
+                st, _ := status.FromError(err)
+                assert.Equal(t, tt.errCode, st.Code())
+                return
+            }
+            require.NoError(t, err)
+            assert.Len(t, resp.Results, tt.wantLen)
+        })
+    }
+}
+```
+
+### Running Tests
+
+```bash
+# From service directory
+go test ./...
+
+# With coverage
+go test -coverprofile=coverage.out ./...
+go tool cover -html=coverage.out
+
+# Run specific test
+go test -run TestGetProduct ./...
+```
+
+---
+
+## Node.js Testing Patterns (currencyservice, paymentservice)
+
+### Setup
+
+```javascript
+// package.json test config
+{
+  "scripts": {
+    "test": "jest"
+  },
+  "jest": {
+    "testEnvironment": "node"
+  }
+}
+```
+
+### gRPC Handler Tests
+
+```javascript
+// charge.test.js
+const { charge } = require('./charge');
+
+describe('charge handler', () => {
+    it('returns a transaction ID for valid card', () => {
+        const mockCall = {
+            request: {
+                amount: { currencyCode: 'USD', units: 100, nanos: 0 },
+                creditCard: {
+                    creditCardNumber: '4432-8015-6152-0454',
+                    creditCardCvv: 672,
+                    creditCardExpirationYear: 2030,
+                    creditCardExpirationMonth: 1,
+                },
+            },
+        };
+
+        const mockCallback = jest.fn();
+        charge(mockCall, mockCallback);
+
+        expect(mockCallback).toHaveBeenCalledWith(
+            null,
+            expect.objectContaining({
+                transactionId: expect.any(String),
+            })
+        );
+    });
+
+    it('returns INVALID_ARGUMENT for expired card', () => {
+        const mockCall = {
+            request: {
+                amount: { currencyCode: 'USD', units: 100, nanos: 0 },
+                creditCard: {
+                    creditCardNumber: '4432-8015-6152-0454',
+                    creditCardCvv: 672,
+                    creditCardExpirationYear: 2020,  // Past year
+                    creditCardExpirationMonth: 1,
+                },
+            },
+        };
+
+        const mockCallback = jest.fn();
+        charge(mockCall, mockCallback);
+
+        const [error] = mockCallback.mock.calls[0];
+        expect(error.code).toBe(3); // INVALID_ARGUMENT
+        expect(error.message).toMatch(/expired/i);
+    });
+
+    it('does NOT log credit card number', () => {
+        const consoleSpy = jest.spyOn(console, 'log');
+        // ... call charge ...
+        consoleSpy.mock.calls.forEach(([msg]) => {
+            expect(msg).not.toContain('4432-8015-6152-0454');
+        });
+        consoleSpy.mockRestore();
+    });
+});
+```
+
+### Running Tests
+
+```bash
+npm test
+npm test -- --coverage
+```
+
+---
+
+## Python Testing Patterns (emailservice, recommendationservice)
+
+### Setup
+
+```python
+# Install test dependencies
+pip install pytest pytest-cov unittest.mock
+```
+
+### gRPC Service Tests with Mock Stubs
+
+```python
+# test_recommendation_server.py
+import pytest
+from unittest.mock import MagicMock, patch
+import grpc
+
+import demo_pb2
+import demo_pb2_grpc
+from recommendation_server import RecommendationService
+
+
+class MockContext:
+    def abort(self, code, message):
+        raise grpc.RpcError(message)
+
+
+@pytest.fixture
+def mock_catalog_stub():
+    stub = MagicMock()
+    stub.ListProducts.return_value = demo_pb2.ListProductsResponse(
+        products=[
+            demo_pb2.Product(id="OLJCESPC7Z", name="Sunglasses"),
+            demo_pb2.Product(id="66VCHSJNUP", name="Tank Top"),
+            demo_pb2.Product(id="1YMWWN1N4O", name="Watch"),
+        ]
+    )
+    return stub
+
+
+def test_list_recommendations_excludes_current_product(mock_catalog_stub):
+    service = RecommendationService()
+    service.product_catalog_stub = mock_catalog_stub
+
+    request = demo_pb2.ListRecommendationsRequest(
+        user_id="user123",
+        product_ids=["OLJCESPC7Z"]  # Already in cart
+    )
+    response = service.ListRecommendations(request, MockContext())
+
+    assert "OLJCESPC7Z" not in response.product_ids
+    assert len(response.product_ids) > 0
+
+
+def test_list_recommendations_empty_user_id():
+    service = RecommendationService()
+    context = MockContext()
+
+    request = demo_pb2.ListRecommendationsRequest(user_id="", product_ids=[])
+    with pytest.raises(grpc.RpcError):
+        service.ListRecommendations(request, context)
+
+
+def test_list_recommendations_max_five():
+    service = RecommendationService()
+    service.product_catalog_stub = mock_catalog_stub_with_many_products()
+
+    request = demo_pb2.ListRecommendationsRequest(
+        user_id="user123",
+        product_ids=[]
+    )
+    response = service.ListRecommendations(request, MockContext())
+    assert len(response.product_ids) <= 5
+```
+
+### Running Tests
+
+```bash
+# From service directory
+pytest
+pytest --cov=. --cov-report=html
+pytest -v test_recommendation_server.py
+```
+
+---
+
+## C# Testing Patterns (cartservice)
+
+### Setup
+
+```xml
+<!-- Add to test project's .csproj -->
+<PackageReference Include="xunit" Version="2.*" />
+<PackageReference Include="Moq" Version="4.*" />
+<PackageReference Include="Grpc.Core.Testing" Version="2.*" />
+```
+
+### Service Handler Tests
+
+```csharp
+using Grpc.Core;
+using Moq;
+using Xunit;
+using cartservice.Services;
+
+public class CartServiceTests
+{
+    [Fact]
+    public async Task AddItem_ValidRequest_ReturnsSuccess()
+    {
+        var mockStore = new Mock<ICartStore>();
+        mockStore.Setup(s => s.AddItemAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>()))
+                 .Returns(Task.CompletedTask);
+
+        var service = new CartService(mockStore.Object, NullLogger<CartService>.Instance);
+        var request = new AddItemRequest
+        {
+            UserId = "user123",
+            Item = new CartItem { ProductId = "OLJCESPC7Z", Quantity = 1 }
+        };
+
+        var result = await service.AddItem(request, TestServerCallContext.Create());
+        Assert.NotNull(result);
+    }
+
+    [Fact]
+    public async Task GetCart_EmptyUserId_ThrowsInvalidArgument()
+    {
+        var service = new CartService(Mock.Of<ICartStore>(), NullLogger<CartService>.Instance);
+        var request = new GetCartRequest { UserId = "" };
+
+        var exception = await Assert.ThrowsAsync<RpcException>(
+            () => service.GetCart(request, TestServerCallContext.Create()));
+
+        Assert.Equal(StatusCode.InvalidArgument, exception.StatusCode);
+    }
+}
+```
+
+### Running Tests
+
+```bash
+dotnet test
+dotnet test --collect:"XPlat Code Coverage"
+```
+
+---
+
+## Java Testing Patterns (adservice)
+
+### Setup
+
+```gradle
+// build.gradle
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.9.2'
+    testImplementation 'org.mockito:mockito-core:5.2.0'
+    testImplementation 'io.grpc:grpc-testing:1.55.1'
+}
+```
+
+### Service Tests with InProcessChannel
+
+```java
+import io.grpc.inprocess.InProcessChannelBuilder;
+import io.grpc.inprocess.InProcessServerBuilder;
+import io.grpc.testing.GrpcCleanupRule;
+import org.junit.Rule;
+import org.junit.Test;
+
+public class AdServiceTest {
+
+    @Rule
+    public final GrpcCleanupRule grpcCleanup = new GrpcCleanupRule();
+
+    @Test
+    public void getAds_withValidContextKeys_returnsAds() throws Exception {
+        String serverName = InProcessServerBuilder.generateName();
+        grpcCleanup.register(InProcessServerBuilder
+            .forName(serverName)
+            .directExecutor()
+            .addService(new AdServiceImpl())
+            .build()
+            .start());
+
+        AdServiceGrpc.AdServiceBlockingStub blockingStub = AdServiceGrpc.newBlockingStub(
+            grpcCleanup.register(
+                InProcessChannelBuilder.forName(serverName).directExecutor().build()));
+
+        AdRequest request = AdRequest.newBuilder()
+            .addContextKeys("clothing")
+            .build();
+
+        AdResponse response = blockingStub.getAds(request);
+        assertFalse(response.getAdsList().isEmpty());
+    }
+
+    @Test
+    public void getAds_withNoContextKeys_returnsRandomAds() throws Exception {
+        // ... setup ...
+        AdRequest request = AdRequest.newBuilder().build();
+        AdResponse response = blockingStub.getAds(request);
+        assertFalse(response.getAdsList().isEmpty());
+    }
+}
+```
+
+### Running Tests
+
+```bash
+gradle test
+gradle test jacocoTestReport
+```
+
+---
+
+## Test Coverage Goals
+
+| Service | Min Coverage | Focus Areas |
+|---------|-------------|------------|
+| `productcatalogservice` | 80% | ListProducts, GetProduct, SearchProducts |
+| `cartservice` | 80% | AddItem, GetCart, EmptyCart, Redis error handling |
+| `checkoutservice` | 70% | PlaceOrder orchestration, error propagation |
+| `paymentservice` | 90% | Charge validation, Luhn check, expiry check |
+| `currencyservice` | 80% | Convert, GetSupportedCurrencies |
+| `recommendationservice` | 75% | ListRecommendations, filtering, max 5 |
+| `adservice` | 75% | GetAds, keyword matching, fallback random |
+
+## Best Practices
+
+1. **Test every handler**: Each gRPC RPC method gets at least one test
+2. **Happy + error paths**: Don't test only the success case
+3. **Mock downstream services**: Never make real gRPC calls in unit tests
+4. **Use table-driven tests** (Go): Multiple scenarios in one test function
+5. **No real I/O**: No network calls, no real Redis, no real file system where avoidable
+6. **Test PII safety**: Assert that logs do NOT contain sensitive data
+7. **Run tests in CI**: All tests must pass before merge
+8. **Descriptive test names**: `TestMethodName_Scenario_ExpectedResult`

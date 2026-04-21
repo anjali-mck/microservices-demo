@@ -1,0 +1,331 @@
+# Kubernetes & Deployment Patterns
+
+## Deployment Structure
+
+Every service has a manifest in `kubernetes-manifests/<servicename>.yaml` containing:
+1. `Deployment` — pod template, image, env vars, resources, probes
+2. `Service` — ClusterIP for gRPC services; LoadBalancer for `frontend`
+
+## Canonical Deployment Manifest
+
+```yaml
+# kubernetes-manifests/cartservice.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cartservice
+spec:
+  selector:
+    matchLabels:
+      app: cartservice
+  template:
+    metadata:
+      labels:
+        app: cartservice
+    spec:
+      terminationGracePeriodSeconds: 5
+      containers:
+      - name: server
+        image: cartservice                    # Filled by Skaffold from skaffold.yaml
+        ports:
+        - containerPort: 7070
+        env:
+        - name: REDIS_ADDR
+          value: "redis-cart:6379"
+        - name: PORT
+          value: "7070"
+        resources:
+          requests:
+            cpu: 200m
+            memory: 64Mi
+          limits:
+            cpu: 300m
+            memory: 128Mi
+        readinessProbe:
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          timeoutSeconds: 5
+          exec:
+            command: ["/bin/grpc_health_probe", "-addr=:7070", "-rpc-timeout=5s"]
+        livenessProbe:
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          timeoutSeconds: 5
+          exec:
+            command: ["/bin/grpc_health_probe", "-addr=:7070", "-rpc-timeout=5s"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cartservice
+spec:
+  type: ClusterIP
+  selector:
+    app: cartservice
+  ports:
+  - name: grpc
+    port: 7070
+    targetPort: 7070
+```
+
+## Service Address Environment Variables
+
+Services discover each other via environment variables. Always use the canonical names:
+
+```yaml
+env:
+- name: PRODUCT_CATALOG_SERVICE_ADDR
+  value: "productcatalogservice:3550"
+- name: CART_SERVICE_ADDR
+  value: "cartservice:7070"
+- name: RECOMMENDATION_SERVICE_ADDR
+  value: "recommendationservice:8080"
+- name: CHECKOUT_SERVICE_ADDR
+  value: "checkoutservice:5050"
+- name: AD_SERVICE_ADDR
+  value: "adservice:9555"
+- name: PAYMENT_SERVICE_ADDR
+  value: "paymentservice:50051"
+- name: SHIPPING_SERVICE_ADDR
+  value: "shippingservice:50051"
+- name: EMAIL_SERVICE_ADDR
+  value: "emailservice:8080"
+- name: CURRENCY_SERVICE_ADDR
+  value: "currencyservice:7000"
+- name: AUTH_SERVICE_ADDR
+  value: "authservice:5150"
+```
+
+## Resource Requests and Limits
+
+EVERY container MUST have resource requests and limits set:
+
+```yaml
+resources:
+  requests:
+    cpu: 100m      # Minimum guaranteed CPU (100 millicores = 0.1 CPU)
+    memory: 64Mi   # Minimum guaranteed RAM
+  limits:
+    cpu: 200m      # Maximum CPU before throttling
+    memory: 128Mi  # Maximum RAM before OOM kill
+```
+
+Guidance per service type:
+- Go services: `cpu: 100m/200m`, `memory: 64Mi/128Mi`
+- C# (cartservice): `cpu: 200m/300m`, `memory: 64Mi/128Mi`
+- Python services: `cpu: 100m/200m`, `memory: 64Mi/128Mi`
+- Java (adservice): `cpu: 200m/300m`, `memory: 180Mi/300Mi` (JVM overhead)
+- Node.js services: `cpu: 100m/200m`, `memory: 64Mi/128Mi`
+- `frontend`: `cpu: 100m/200m`, `memory: 64Mi/128Mi`
+
+## Health Probes
+
+All services use `grpc_health_probe` for liveness and readiness:
+
+```yaml
+readinessProbe:
+  initialDelaySeconds: 15
+  periodSeconds: 10
+  timeoutSeconds: 5
+  exec:
+    command: ["/bin/grpc_health_probe", "-addr=:PORT", "-rpc-timeout=5s"]
+livenessProbe:
+  initialDelaySeconds: 15
+  periodSeconds: 10
+  timeoutSeconds: 5
+  exec:
+    command: ["/bin/grpc_health_probe", "-addr=:PORT", "-rpc-timeout=5s"]
+```
+
+`frontend` uses HTTP probes (not gRPC):
+
+```yaml
+readinessProbe:
+  initialDelaySeconds: 10
+  httpGet:
+    path: "/_healthz"
+    port: 8080
+    httpHeaders:
+    - name: "Cookie"
+      value: "shop_session-id=x-readiness-probe"
+livenessProbe:
+  initialDelaySeconds: 10
+  httpGet:
+    path: "/_healthz"
+    port: 8080
+```
+
+## Adding a New Service
+
+When adding a new microservice:
+
+### 1. Create Kubernetes Manifest
+
+```yaml
+# kubernetes-manifests/newservice.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: newservice
+spec:
+  selector:
+    matchLabels:
+      app: newservice
+  template:
+    metadata:
+      labels:
+        app: newservice
+    spec:
+      containers:
+      - name: server
+        image: newservice
+        ports:
+        - containerPort: 8080
+        env:
+        - name: PORT
+          value: "8080"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+        readinessProbe:
+          initialDelaySeconds: 15
+          exec:
+            command: ["/bin/grpc_health_probe", "-addr=:8080", "-rpc-timeout=5s"]
+        livenessProbe:
+          initialDelaySeconds: 15
+          periodSeconds: 10
+          exec:
+            command: ["/bin/grpc_health_probe", "-addr=:8080", "-rpc-timeout=5s"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: newservice
+spec:
+  type: ClusterIP
+  selector:
+    app: newservice
+  ports:
+  - name: grpc
+    port: 8080
+    targetPort: 8080
+```
+
+### 2. Add to skaffold.yaml
+
+```yaml
+# In skaffold.yaml artifacts section
+- image: newservice
+  context: src/newservice
+
+# In deploy manifests section
+- kubernetes-manifests/newservice.yaml
+```
+
+### 3. Update Consumer Service Manifests
+
+Add the address env var to any service that calls the new one:
+
+```yaml
+- name: NEW_SERVICE_ADDR
+  value: "newservice:8080"
+```
+
+## Skaffold Workflow
+
+```bash
+# Start continuous development (auto-rebuild on file change)
+skaffold dev
+
+# One-time deploy
+skaffold run
+
+# Build images only (no deploy)
+skaffold build
+
+# Delete all deployed resources
+skaffold delete
+
+# View logs from all services
+kubectl logs -l app=checkoutservice -f
+```
+
+## Debugging in Kubernetes
+
+```bash
+# Get all pods status
+kubectl get pods
+
+# Describe a failing pod
+kubectl describe pod <pod-name>
+
+# Get pod logs
+kubectl logs <pod-name>
+kubectl logs -l app=cartservice --tail=50 -f
+
+# Port-forward to access service directly
+kubectl port-forward svc/frontend 8080:80
+kubectl port-forward svc/cartservice 7070:7070
+
+# Execute command in pod
+kubectl exec -it <pod-name> -- sh
+```
+
+## ConfigMaps and Secrets
+
+For non-sensitive config, use ConfigMaps:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: service-config
+data:
+  LOG_LEVEL: "info"
+  DISABLE_TRACING: "0"
+---
+# Reference in Deployment
+env:
+- name: LOG_LEVEL
+  valueFrom:
+    configMapKeyRef:
+      name: service-config
+      key: LOG_LEVEL
+```
+
+For sensitive config, use Secrets (base64 encoded values):
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: service-secrets
+type: Opaque
+data:
+  API_KEY: <base64-encoded-value>
+---
+# Reference in Deployment
+env:
+- name: API_KEY
+  valueFrom:
+    secretKeyRef:
+      name: service-secrets
+      key: API_KEY
+```
+
+## Best Practices
+
+1. **Resources required**: Never deploy without resource requests and limits
+2. **Health probes required**: Every container must have readiness and liveness probes
+3. **Environment over hardcode**: All service addresses come from env vars
+4. **Use ClusterIP**: Internal services should use ClusterIP (not LoadBalancer or NodePort)
+5. **Graceful shutdown**: Set `terminationGracePeriodSeconds` appropriately
+6. **Label consistency**: All pods MUST have `app: <servicename>` label
+7. **Image from skaffold**: Never hardcode image tags — let Skaffold handle image references
+8. **Single manifest per service**: One YAML file per service in `kubernetes-manifests/`
+9. **Test with skaffold run**: Always verify `skaffold run` succeeds before raising a PR
+10. **No root containers**: Use non-root user in all Dockerfiles

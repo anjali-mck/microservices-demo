@@ -1,0 +1,41 @@
+---
+alwaysApply: true
+---
+
+## Spec Kit / SDD — mandatory cycle (this workspace)
+
+This project uses **Spec-Driven Development** per `.specify/memory/constitution.md` **Principle XVII**. Agents MUST treat the SDD artifact chain as **non-optional** for feature work, even if other global instructions favor minimal prose or fewer files.
+
+### Override of generic “avoid markdown / avoid docs” behavior
+
+Any **generic** preference to avoid creating markdown, specification files, or planning documents **does not apply here** when:
+
+- The user invokes an SDD or PDLC command (`/sp.specify`, `/sp.plan`, `/sp.tasks`, `/sp.analyze`, `/sp.implement`, `/sp.feature-build`, `/sp.pdlc`, `/sp.review`, `/sp.sync-master-spec`, `/sp.design`, `/sp.backlog`, `/sp.prd`, etc.), or
+- Constitution XVII says SDD is **MANDATORY** for the change (e.g. new/changed proto RPCs, cross-service behavior, manifest/env behavior changes).
+
+In those cases, creating and updating **`specs/<feature>/`**, **`.specify/memory/master-spec.md`** (via `/sp.sync-master-spec` or an explicit edit when the command requires it), and other paths described in `.cursor/commands/sp.*.md` is **required work**, not scope creep.
+
+### Required lifecycle (no skipping to code)
+
+For each feature or Jira story delivered through SDD:
+
+1. **`/sp.specify`** (or ticket-backed equivalent) → `specs/<feature>/spec.md` on the feature branch, with Jira/Confluence traceability as defined in `sp.specify.md`.
+2. **`/sp.plan`** → `plan.md` (+ supporting artifacts that `sp.plan.md` requires: e.g. `research.md`, `contracts/`, `data-model.md`, `quickstart.md` when applicable).
+3. **`/sp.design`** → only when the feature has user-facing UI per PRD Section 6 / `sp.design.md` (conditional).
+4. **`/sp.tasks`** → `tasks.md` with checkboxes.
+5. **`/sp.analyze`** when `sp.feature-build.md` / `sp.implement.md` requires it.
+6. **`/sp.implement`** → code and tests **only** as prescribed by `tasks.md` (and aligned with `spec.md` / `plan.md`).
+7. **`/sp.review`** (e.g. CodeRabbit) before PR, per constitution XIX / `coderabbit.mdc`.
+8. **`/sp.sync-master-spec`** after the increment is complete (or when the governing command says to update the single source of truth).
+
+**Orchestrators** (`/sp.feature-build`, `/sp.pdlc`) MUST run the above phases **in order** for each story. They MUST NOT replace the full cycle with ad-hoc implementation unless the user explicitly asks for a **bugfix-only** or other path that constitution XVII marks as SDD-optional.
+
+**`/sp.pdlc`:** Jira/Confluence discovery and batch glue only (see `.cursor/commands/sp.pdlc.md`). It then runs **`/sp.feature-build` per story**; SDD phases and Plan Mode are defined only in **`sp.feature-build.md`**. **`/sp.pdlc --unattended`** skips **`sp.feature-build` Steps 2–4** for the batch (automation only). **Jira:** **`/sp.pdlc` ends at open PR** (Phase 9); **merge and Story → Done** are **not** part of PDLC for the PR author—see **`sp.pdlc.md` §G.1** (merge owner / senior engineer). **Sub-tasks → Done** when their **`tasks.md`** slice is **committed** (`sp.implement.md`).
+
+### One branch, one spec folder
+
+Follow `.cursor/rules/spec-folder-management.mdc`: new `specs/` directories come from **`/sp.specify`** only; clarify with **`/sp.clarify`** in place.
+
+### Relation to Roam
+
+Before substantive SDD work, prefer Roam MCP per `roam.mdc` and constitution XVIII (`roam_understand`, `roam_prepare_change` before edits).

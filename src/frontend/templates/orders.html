@@ -1,0 +1,77 @@
+<!--
+ Copyright 2020 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+-->
+
+{{ define "orders" }}
+    {{ template "header" . }}
+    <div {{ with $.platform_css }} class="{{.}}" {{ end }}>
+        <span class="platform-flag">
+          {{$.platform_name}}
+        </span>
+      </div>
+    <main role="main" class="orders-page">
+        <div class="orders-page__wrap">
+                {{ if $.show_cursor_nav }}
+                <p class="orders-page__back"><a href="/orders">&larr; Newest orders</a></p>
+                {{ end }}
+
+                <h1 class="orders-page__title">My Orders</h1>
+                {{ if and (gt $.total_count 0) (gt (len $.order_rows) 0) }}
+                <p class="orders-page__count">Showing {{ $.showing_from }}&ndash;{{ $.showing_to }} of {{ $.total_count }} orders</p>
+                {{ else if and (gt $.total_count 0) (eq (len $.order_rows) 0) }}
+                <p class="orders-page__count">0 orders on this page ({{ $.total_count }} total)</p>
+                {{ end }}
+
+                {{ if and (eq (len $.order_rows) 0) (not $.cursor) }}
+                    <div class="orders-empty">
+                        <img src="/static/icons/Hipster_CheckOutIcon.svg" alt="" class="orders-empty__icon" />
+                        <h2 class="orders-empty__title">You haven&apos;t placed any orders yet.</h2>
+                        <p class="orders-empty__text">Items you purchase will appear here after checkout.</p>
+                        <a class="ob-btn-teal-solid" href="/">Start shopping &rarr;</a>
+                    </div>
+                {{ else if and (eq (len $.order_rows) 0) $.cursor }}
+                    <p class="orders-page__count">No more orders to show.</p>
+                    <a class="ob-btn-load-more" href="/orders">Back to newest</a>
+                {{ else }}
+                    {{ range $.order_rows }}
+                    <a class="ob-order-card" href="{{ .OrderDetailPath }}">
+                        <div class="ob-order-card__row">
+                            <div>
+                                <p class="ob-order-card__id">Order {{ .OrderID }}</p>
+                                <p class="ob-order-card__meta">{{ .PlacedDate }} &middot; {{ .ItemCount }} item{{ if gt .ItemCount 1 }}s{{ end }}</p>
+                                <span class="ob-status-badge ob-status-badge--{{ .StatusBadgeMod }}">{{ .StatusLabel }}</span>
+                            </div>
+                            <div class="ob-order-card__total">
+                                <p class="ob-order-card__total-amt">{{ renderMoney .TotalDisplay }}</p>
+                                <p class="ob-order-card__total-note">in your display currency</p>
+                            </div>
+                        </div>
+                        <div class="ob-order-card__footer">
+                            <span class="ob-link-teal">View details &rarr;</span>
+                        </div>
+                    </a>
+                    {{ end }}
+
+                    {{ if $.next_page_url }}
+                    <div class="text-center">
+                        <a class="ob-btn-load-more" href="{{ $.next_page_url }}">Load more</a>
+                    </div>
+                    {{ end }}
+                {{ end }}
+        </div>
+    </main>
+
+    {{ template "footer" . }}
+{{ end }}

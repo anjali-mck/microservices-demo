@@ -1,0 +1,301 @@
+# API Design Patterns — gRPC & Protocol Buffers
+
+## Contract-First Approach
+
+**IMPORTANT**: Before implementing any service API change, consult the proto contract:
+- **Location**: `pb/demo.proto`
+- **Purpose**: Authoritative API specification for all inter-service gRPC contracts
+- **Rule**: NEVER implement gRPC handlers without an approved proto definition
+
+See Constitution Principle I (Proto-First API Development) for details.
+
+---
+
+## Protocol Buffer Conventions
+
+### File Organization
+
+```protobuf
+// pb/demo.proto — single file for all service contracts
+syntax = "proto3";
+
+package hipstershop;
+
+option go_package = "github.com/GoogleCloudPlatform/microservices-demo/src/checkoutservice/genproto";
+option java_package = "hipstershop";
+option java_outer_classname = "Demo";
+
+// ============================================================
+// Service: ProductCatalogService
+// ============================================================
+service ProductCatalogService {
+  rpc ListProducts(Empty) returns (ListProductsResponse) {}
+  rpc GetProduct(GetProductRequest) returns (Product) {}
+  rpc SearchProducts(SearchProductsRequest) returns (SearchProductsResponse) {}
+}
+```
+
+### Naming Conventions
+
+```protobuf
+// Services: PascalCase + "Service" suffix
+service CartService {}
+service CheckoutService {}
+
+// RPC methods: PascalCase verbs
+rpc GetCart(GetCartRequest) returns (Cart) {}
+rpc AddItem(AddItemRequest) returns (Empty) {}
+rpc PlaceOrder(PlaceOrderRequest) returns (PlaceOrderResponse) {}
+
+// Message types: PascalCase
+message CartItem {
+  string product_id = 1;
+  int32 quantity = 2;
+}
+
+// Fields: snake_case
+message Money {
+  string currency_code = 1;
+  int64 units = 2;
+  int32 nanos = 3;
+}
+
+// Request messages: MethodNameRequest
+message GetProductRequest {
+  string id = 1;
+}
+
+// Response messages: MethodNameResponse (when not returning the entity directly)
+message ListProductsResponse {
+  repeated Product products = 1;
+}
+```
+
+### Field Numbering Rules
+
+```protobuf
+// Field numbers 1-15 use 1 byte — use for frequently populated fields
+message Product {
+  string id = 1;              // Most common access
+  string name = 2;            // Most common access
+  string description = 3;     // Common access
+  string picture = 4;         // Common access
+  Money price_usd = 5;        // Common access
+  repeated string categories = 6;  // Less frequent
+}
+
+// NEVER remove a field — mark as reserved instead:
+reserved 7;
+reserved "old_field_name";
+```
+
+### Backward Compatibility Rules
+
+1. **NEVER remove or renumber existing fields** — receivers will silently lose data
+2. **NEVER change a field's type** — causes deserialization errors
+3. **ALWAYS add new fields with new numbers** — old clients ignore unknown fields
+4. **NEVER change enum values** — add new values only
+5. **ALWAYS document breaking changes** in the PR description
+
+---
+
+## gRPC Service Patterns
+
+### Service Definition Best Practices
+
+```protobuf
+// Good: specific request/response types (not reusing types)
+rpc GetProduct(GetProductRequest) returns (Product) {}
+rpc ListProducts(Empty) returns (ListProductsResponse) {}
+
+// Good: use Empty from google.protobuf for no-payload operations
+import "google/protobuf/empty.proto";
+rpc EmptyCart(EmptyCartRequest) returns (google.protobuf.Empty) {}
+
+// For streaming (when needed):
+rpc WatchInventory(WatchRequest) returns (stream InventoryUpdate) {}
+```
+
+### gRPC Status Codes
+
+Always use semantic status codes — never return UNKNOWN for expected errors:
+
+```
+OK (0)               — Success
+INVALID_ARGUMENT (3) — Client provided bad input (validation failure)
+NOT_FOUND (5)        — Requested resource does not exist
+ALREADY_EXISTS (6)   — Resource already created (conflict)
+PERMISSION_DENIED (7)— Authorization failure
+RESOURCE_EXHAUSTED (8)— Rate limit or quota exceeded
+INTERNAL (13)        — Server-side unexpected error
+UNAVAILABLE (14)     — Service or dependency temporarily unavailable
+DEADLINE_EXCEEDED (4)— Operation timed out
+```
+
+**Go example:**
+```go
+import "google.golang.org/grpc/codes"
+import "google.golang.org/grpc/status"
+
+// Correct: specific error
+if product == nil {
+    return nil, status.Errorf(codes.NotFound, "product %q not found", req.Id)
+}
+
+// Correct: validation error
+if req.Id == "" {
+    return nil, status.Error(codes.InvalidArgument, "product id is required")
+}
+
+// Incorrect: don't use INTERNAL for expected errors
+if product == nil {
+    return nil, status.Error(codes.Internal, "product not found") // WRONG
+}
+```
+
+**Node.js example:**
+```javascript
+const grpc = require('@grpc/grpc-js');
+
+// Return NOT_FOUND
+callback({
+  code: grpc.status.NOT_FOUND,
+  message: `currency ${req.toCurrencyCode} not supported`,
+});
+
+// Return INVALID_ARGUMENT
+callback({
+  code: grpc.status.INVALID_ARGUMENT,
+  message: 'credit card number is invalid',
+});
+```
+
+**Python example:**
+```python
+import grpc
+
+# In a service handler:
+context.abort(grpc.StatusCode.INVALID_ARGUMENT, "product_ids is required")
+```
+
+**C# example:**
+```csharp
+throw new RpcException(new Status(StatusCode.NotFound, $"Cart not found for user: {request.UserId}"));
+```
+
+---
+
+## Frontend HTTP API Design
+
+The `frontend` service translates between HTTP and gRPC. Follow these conventions for
+HTTP routes exposed by `frontend`:
+
+### URL Structure
+
+```
+GET  /                      — Homepage (product listing)
+GET  /product/{id}          — Product detail page
+GET  /cart                  — View cart
+POST /cart                  — Add item to cart
+POST /cart/checkout         — Place order
+GET  /order                 — Order confirmation
+POST /setCurrency           — Update currency preference
+GET  /robots.txt            — Robots file
+```
+
+### HTTP Status Codes for Frontend
+
+```
+200 OK              — Successful page render
+302 Found           — Redirect after POST (PRG pattern)
+400 Bad Request     — Invalid form input
+404 Not Found       — Product not found
+500 Internal Server Error — Downstream gRPC failure
+```
+
+### Error Handling in Frontend
+
+```go
+// Map gRPC errors to HTTP status codes
+func httpStatusFromError(err error) int {
+    switch status.Code(err) {
+    case codes.NotFound:
+        return http.StatusNotFound
+    case codes.InvalidArgument:
+        return http.StatusBadRequest
+    case codes.Internal, codes.Unknown:
+        return http.StatusInternalServerError
+    default:
+        return http.StatusInternalServerError
+    }
+}
+```
+
+---
+
+## Deadline & Timeout Patterns
+
+All gRPC clients MUST set timeouts. Never make an unbounded gRPC call.
+
+```go
+// Go: context with deadline
+ctx, cancel := context.WithTimeout(ctx, time.Second*30)
+defer cancel()
+resp, err := client.GetProduct(ctx, &pb.GetProductRequest{Id: productID})
+
+// Propagate parent deadline (from incoming request)
+resp, err := client.GetCart(ctx, &pb.GetCartRequest{UserId: userID})
+// ctx already carries the incoming request's deadline
+```
+
+```javascript
+// Node.js: deadline in milliseconds
+const deadline = new Date();
+deadline.setSeconds(deadline.getSeconds() + 5);
+client.charge(request, { deadline }, callback);
+```
+
+```python
+# Python: timeout in seconds
+stub.ListRecommendations(request, timeout=5.0)
+```
+
+```csharp
+// C#: deadline via CallOptions
+var deadline = DateTime.UtcNow.AddSeconds(10);
+client.GetCart(request, new CallOptions(deadline: deadline));
+```
+
+---
+
+## Proto Compilation
+
+After any change to `pb/demo.proto`, regenerate stubs:
+
+```bash
+# Go stubs (run from repo root)
+protoc --go_out=paths=source_relative:. \
+       --go-grpc_out=paths=source_relative:. \
+       pb/demo.proto
+
+# Verify generated files in genproto/
+ls genproto/
+```
+
+Services in other languages (Node.js, Python, C#, Java) reference `pb/demo.proto` directly
+in their build process — see each service's `Dockerfile` for the proto compilation step.
+
+---
+
+## Best Practices
+
+1. **Proto first, code second**: Approve proto changes in review before writing handlers
+2. **Use semantic status codes**: Never return INTERNAL for client errors
+3. **Set deadlines always**: No unbounded gRPC calls
+4. **Backward compatible only**: Add fields, never remove or renumber
+5. **Document in proto**: Add comments to complex messages and services
+6. **Keep messages flat**: Avoid deep nesting; reuse common types (`Money`, `Address`)
+7. **Use Empty for no payload**: Import `google/protobuf/empty.proto`
+8. **Regenerate stubs**: Always commit regenerated `genproto/` with proto changes
+9. **Test error paths**: Every gRPC handler needs tests for error status code paths
+10. **Propagate context**: Always pass the incoming context to downstream calls

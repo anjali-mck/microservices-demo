@@ -1,0 +1,300 @@
+# Error Handling Patterns — gRPC Services
+
+## gRPC Status Codes (Semantic Mapping)
+
+Every gRPC service MUST use semantically correct status codes. Never return `INTERNAL` or
+`UNKNOWN` for expected/predictable error conditions.
+
+```
+OK (0)                — Success (no error)
+CANCELLED (1)         — Client cancelled the request
+INVALID_ARGUMENT (3)  — Client provided invalid data (bad format, missing field)
+DEADLINE_EXCEEDED (4) — Operation timed out (client or server side)
+NOT_FOUND (5)         — Requested resource does not exist
+ALREADY_EXISTS (6)    — Resource already created (idempotency conflict)
+PERMISSION_DENIED (7) — Caller lacks permission
+RESOURCE_EXHAUSTED (8)— Rate limit or quota exceeded
+FAILED_PRECONDITION (9)— Operation not valid in current state
+ABORTED (10)          — Concurrency conflict (retry at higher level)
+INTERNAL (13)         — Server-side unexpected error (bug or infrastructure failure)
+UNAVAILABLE (14)      — Service temporarily unavailable (retry-safe)
+DEADLINE_EXCEEDED (4) — Always propagate upstream deadline exceeded
+```
+
+---
+
+## Go Error Handling
+
+### Service Handler Pattern
+
+```go
+import (
+    "google.golang.org/grpc/codes"
+    "google.golang.org/grpc/status"
+)
+
+func (cs *checkoutService) PlaceOrder(ctx context.Context, req *pb.PlaceOrderRequest) (*pb.PlaceOrderResponse, error) {
+    // Validate inputs
+    if req.UserId == "" {
+        return nil, status.Error(codes.InvalidArgument, "user_id is required")
+    }
+    if req.UserCurrency == "" {
+        return nil, status.Error(codes.InvalidArgument, "user_currency is required")
+    }
+
+    // Get cart — translate downstream NOT_FOUND to FAILED_PRECONDITION
+    cart, err := cs.cartSvc.GetCart(ctx, &pb.GetCartRequest{UserId: req.UserId})
+    if err != nil {
+        return nil, status.Errorf(codes.Internal, "failed to get cart: %v", err)
+    }
+    if len(cart.Items) == 0 {
+        return nil, status.Error(codes.InvalidArgument, "cart is empty")
+    }
+
+    // Propagate context (deadline, trace)
+    shipQuote, err := cs.shipSvc.GetQuote(ctx, &pb.GetQuoteRequest{
+        Address: req.Address,
+        Items:   cart.Items,
+    })
+    if err != nil {
+        return nil, status.Errorf(codes.Internal, "failed to get shipping quote: %v", err)
+    }
+
+    return &pb.PlaceOrderResponse{Order: order}, nil
+}
+```
+
+### Wrapping Downstream Errors
+
+```go
+// Good: wrap with context
+if err != nil {
+    return nil, status.Errorf(codes.Internal, "productcatalog unavailable: %v", err)
+}
+
+// Good: preserve upstream status code
+if st, ok := status.FromError(err); ok {
+    return nil, status.Errorf(st.Code(), "downstream error: %v", st.Message())
+}
+
+// Bad: swallow error details
+if err != nil {
+    return nil, status.Error(codes.Internal, "something went wrong") // too vague
+}
+```
+
+### Logging Errors
+
+```go
+// Log unexpected errors at ERROR level
+log.Printf("ERROR [checkoutservice] payment failed: %v", err)
+
+// Log expected errors (NOT_FOUND, validation) at WARN or INFO level
+log.Printf("WARN [productcatalogservice] product not found: id=%q", req.Id)
+```
+
+---
+
+## Node.js Error Handling
+
+### gRPC Callback Pattern
+
+```javascript
+function charge(call, callback) {
+    const { amount, creditCard } = call.request;
+
+    // Validate inputs
+    if (!creditCard || !creditCard.creditCardNumber) {
+        return callback({
+            code: grpc.status.INVALID_ARGUMENT,
+            message: 'credit card number is required',
+        });
+    }
+
+    // Luhn check
+    if (!isValidLuhn(creditCard.creditCardNumber)) {
+        return callback({
+            code: grpc.status.INVALID_ARGUMENT,
+            message: 'credit card number is invalid',
+        });
+    }
+
+    // Check expiry
+    if (isExpired(creditCard)) {
+        return callback({
+            code: grpc.status.INVALID_ARGUMENT,
+            message: 'credit card is expired',
+        });
+    }
+
+    // Mock charge — return transaction ID
+    const transactionId = uuidv4();
+    callback(null, { transactionId });
+}
+```
+
+### Async/Await with gRPC
+
+```javascript
+async function convert(call, callback) {
+    try {
+        const result = await doConversion(call.request);
+        callback(null, result);
+    } catch (err) {
+        console.error('currency conversion failed', err);
+        callback({
+            code: grpc.status.INTERNAL,
+            message: `conversion failed: ${err.message}`,
+        });
+    }
+}
+```
+
+---
+
+## Python Error Handling
+
+### Context Abort Pattern
+
+```python
+import grpc
+
+class RecommendationService(demo_pb2_grpc.RecommendationServiceServicer):
+    def ListRecommendations(self, request, context):
+        # Validate inputs
+        if not request.user_id:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, "user_id is required")
+            return demo_pb2.ListRecommendationsResponse()
+
+        try:
+            # Call downstream service
+            cat_response = self.product_catalog_stub.ListProducts(
+                demo_pb2.Empty(), timeout=5.0
+            )
+        except grpc.RpcError as e:
+            context.abort(grpc.StatusCode.INTERNAL,
+                         f"failed to get product catalog: {e.details()}")
+            return demo_pb2.ListRecommendationsResponse()
+
+        # Select random recommendations
+        filtered = [p.id for p in cat_response.products
+                    if p.id not in request.product_ids]
+        recommendations = random.sample(filtered, min(5, len(filtered)))
+        return demo_pb2.ListRecommendationsResponse(product_ids=recommendations)
+```
+
+---
+
+## C# Error Handling
+
+### RpcException Pattern
+
+```csharp
+using Grpc.Core;
+
+public override async Task<Cart> GetCart(GetCartRequest request, ServerCallContext context)
+{
+    if (string.IsNullOrEmpty(request.UserId))
+    {
+        throw new RpcException(new Status(StatusCode.InvalidArgument, "user_id is required"));
+    }
+
+    try
+    {
+        var cart = await _cartStore.GetCartAsync(request.UserId);
+        return cart ?? new Cart { UserId = request.UserId };
+    }
+    catch (Exception ex)
+    {
+        _logger.LogError(ex, "Failed to get cart for user {UserId}", request.UserId);
+        throw new RpcException(new Status(StatusCode.Internal,
+            $"failed to get cart: {ex.Message}"));
+    }
+}
+```
+
+---
+
+## Java Error Handling
+
+### StatusRuntimeException Pattern
+
+```java
+import io.grpc.Status;
+import io.grpc.stub.StreamObserver;
+
+@Override
+public void getAds(AdRequest req, StreamObserver<AdResponse> responseObserver) {
+    try {
+        List<Ad> allAds = retrieveAds(req.getContextKeysList());
+        responseObserver.onNext(AdResponse.newBuilder().addAllAds(allAds).build());
+        responseObserver.onCompleted();
+    } catch (StatusRuntimeException e) {
+        logger.warn("GetAds failed with status {}", e.getStatus());
+        responseObserver.onError(e);
+    } catch (Exception e) {
+        logger.error("GetAds unexpected error", e);
+        responseObserver.onError(Status.INTERNAL
+            .withDescription("failed to retrieve ads: " + e.getMessage())
+            .asRuntimeException());
+    }
+}
+```
+
+---
+
+## Client-Side Error Handling
+
+### Retry-Safe Errors
+
+Clients SHOULD retry on:
+- `UNAVAILABLE (14)` — with exponential backoff
+- `DEADLINE_EXCEEDED (4)` — after increasing the deadline
+
+Clients MUST NOT retry on:
+- `INVALID_ARGUMENT (3)` — client bug, retrying won't help
+- `NOT_FOUND (5)` — resource doesn't exist
+- `ALREADY_EXISTS (6)` — duplicate creation
+- `PERMISSION_DENIED (7)` — authorization issue
+
+### Frontend HTTP → gRPC Error Mapping
+
+```go
+// Map gRPC status codes to HTTP status codes
+func httpStatusFromError(err error) int {
+    if err == nil {
+        return http.StatusOK
+    }
+    switch status.Code(err) {
+    case codes.InvalidArgument, codes.FailedPrecondition:
+        return http.StatusBadRequest
+    case codes.NotFound:
+        return http.StatusNotFound
+    case codes.AlreadyExists:
+        return http.StatusConflict
+    case codes.PermissionDenied:
+        return http.StatusForbidden
+    case codes.Unauthenticated:
+        return http.StatusUnauthorized
+    case codes.ResourceExhausted:
+        return http.StatusTooManyRequests
+    default:
+        return http.StatusInternalServerError
+    }
+}
+```
+
+---
+
+## Best Practices
+
+1. **Semantic status codes**: Use the correct gRPC status code for every error condition
+2. **Wrap errors with context**: `status.Errorf(codes.Internal, "payment failed: %v", err)`
+3. **Validate early**: Check inputs at the top of the handler before any business logic
+4. **Log appropriately**: INTERNAL errors at ERROR level; expected errors at WARN or INFO
+5. **Never log PII**: No card numbers, phone numbers, or email addresses in error messages
+6. **Propagate context**: Always pass `ctx` to downstream calls to carry deadlines and traces
+7. **Handle downstream errors**: Don't let raw gRPC errors from dependencies leak upstream
+8. **Client retry logic**: Implement retry with backoff only for UNAVAILABLE and DEADLINE_EXCEEDED
+9. **No swallowing errors**: Every error must be logged or returned — never silently ignored
+10. **Test error paths**: Every gRPC handler needs tests for error status code scenarios

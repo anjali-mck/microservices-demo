@@ -1,0 +1,239 @@
+# Service & Package Structure
+
+## Repository Layout
+
+```
+microservices-demo/
+├── pb/                        # Protocol Buffer definitions (AUTHORITATIVE API CONTRACTS)
+│   ├── demo.proto             # All gRPC service definitions
+│   └── grpc_health_check.proto
+├── genproto/                  # Generated Go gRPC stubs (regenerated from pb/demo.proto)
+├── src/                       # All microservice source code
+│   ├── frontend/              # Go HTTP frontend
+│   ├── cartservice/           # C# cart service
+│   ├── productcatalogservice/ # Go product catalog
+│   ├── currencyservice/       # Node.js currency conversion
+│   ├── paymentservice/        # Node.js payment (mock)
+│   ├── shippingservice/       # Go shipping
+│   ├── emailservice/          # Python email
+│   ├── checkoutservice/       # Go checkout orchestrator
+│   ├── recommendationservice/ # Python recommendations
+│   ├── adservice/             # Java ads
+│   └── loadgenerator/         # Python/Locust load generator
+├── kubernetes-manifests/      # K8s Deployment + Service per service
+├── istio-manifests/           # Optional Istio gateway and egress
+├── release/                   # Pre-built manifests with public images
+├── docs/                      # Architecture diagrams and docs
+├── documentation/             # SDD process docs, ADRs, templates
+├── hack/                      # Developer helper scripts
+├── skaffold.yaml              # Build + deploy pipeline
+├── .specify/                  # SDD governance (constitution, master-spec, templates)
+└── .cursor/                   # Cursor IDE rules and commands
+```
+
+## Per-Service Structure (by Language)
+
+### Go Services (frontend, productcatalogservice, checkoutservice, shippingservice)
+
+```
+src/servicename/
+├── main.go                    # Entry point, server setup
+├── server.go                  # gRPC server + handler implementations
+├── handlers.go                # Request handlers (for frontend: HTTP handlers)
+├── genproto/                  # Local copy of generated proto stubs (or use repo root genproto/)
+├── Dockerfile                 # Multi-stage build
+├── go.mod                     # Go module definition
+├── go.sum                     # Go module lock file
+└── *_test.go                  # Unit tests alongside source
+```
+
+### Node.js Services (currencyservice, paymentservice)
+
+```
+src/servicename/
+├── index.js (or server.js)    # Entry point, gRPC server setup
+├── charge.js / server.js      # Business logic
+├── proto/                     # Reference to or copy of pb/demo.proto
+├── package.json               # npm dependencies
+├── package-lock.json          # npm lock file
+├── Dockerfile                 # Container build
+└── *.test.js (or test/)       # Unit tests
+```
+
+### Python Services (emailservice, recommendationservice, loadgenerator)
+
+```
+src/servicename/
+├── main.py (or email_server.py)  # Entry point
+├── *_pb2.py                      # Generated proto classes
+├── *_pb2_grpc.py                 # Generated gRPC stubs
+├── Dockerfile                    # Container build
+├── requirements.txt              # Python dependencies
+└── *_test.py                     # Unit tests
+```
+
+### C# Service (cartservice)
+
+```
+src/cartservice/
+├── src/
+│   ├── CartService.cs            # gRPC service implementation
+│   ├── Services/                 # Service classes
+│   ├── Infrastructure/           # Redis integration
+│   └── *.csproj                  # .NET project file
+├── grpc_generated/               # Generated gRPC C# stubs
+├── Dockerfile                    # Multi-stage .NET build
+└── tests/                        # Unit test project
+```
+
+### Java Service (adservice)
+
+```
+src/adservice/
+├── src/main/java/hipstershop/
+│   ├── AdService.java            # Main service entry point
+│   └── AdServiceImpl.java        # gRPC handler implementation
+├── build.gradle                  # Gradle build config
+├── Dockerfile                    # Multi-stage Java build
+└── src/test/java/hipstershop/    # Unit tests
+```
+
+## Kubernetes Manifests Structure
+
+```
+kubernetes-manifests/
+├── adservice.yaml                # Deployment + Service
+├── cartservice.yaml
+├── checkoutservice.yaml
+├── currencyservice.yaml
+├── emailservice.yaml
+├── frontend.yaml                 # Deployment + Service + ServiceAccount
+├── loadgenerator.yaml
+├── paymentservice.yaml
+├── productcatalogservice.yaml
+├── recommendationservice.yaml
+├── shippingservice.yaml
+└── redis.yaml                    # Redis Deployment + Service (for cartservice)
+```
+
+Each manifest file contains:
+```yaml
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: servicename
+spec:
+  selector:
+    matchLabels:
+      app: servicename
+  template:
+    metadata:
+      labels:
+        app: servicename
+    spec:
+      containers:
+      - name: server
+        image: servicename            # Substituted by Skaffold
+        ports:
+        - containerPort: <PORT>
+        env:
+        - name: PORT
+          value: "<PORT>"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 64Mi
+          limits:
+            cpu: 200m
+            memory: 128Mi
+        readinessProbe:
+          ...
+        livenessProbe:
+          ...
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: servicename
+spec:
+  selector:
+    app: servicename
+  ports:
+  - port: <PORT>
+    targetPort: <PORT>
+```
+
+## SDD Specs Structure
+
+Feature specifications created with `/sp.specify`:
+
+```
+specs/
+└── <feature-name>/
+    ├── spec.md                   # Feature specification (WHAT to build)
+    ├── plan.md                   # Implementation plan (HOW to build)
+    ├── tasks.md                  # Incremental task list
+    ├── SDD-TIMELINE.md           # Timing record per SDD phase
+    └── checklists/
+        └── requirements.md       # Spec quality checklist
+```
+
+## Naming Conventions
+
+| Artifact | Convention | Example |
+|----------|-----------|---------|
+| Service directory | kebab-case | `cartservice`, `productcatalogservice` |
+| Proto service names | PascalCase + "Service" | `CartService`, `CheckoutService` |
+| RPC methods | PascalCase verbs | `GetCart`, `PlaceOrder` |
+| Proto messages | PascalCase | `CartItem`, `PlaceOrderRequest` |
+| Proto fields | snake_case | `product_id`, `user_currency` |
+| K8s resource names | kebab-case | `cartservice`, `frontend` |
+| Go files | snake_case | `server.go`, `cart_service.go` |
+| Python files | snake_case | `email_server.py`, `demo_pb2.py` |
+| Node.js files | camelCase or kebab | `index.js`, `charge.js` |
+| Java files | PascalCase | `AdService.java`, `AdServiceImpl.java` |
+
+## Import Organization
+
+### Go services
+
+```go
+import (
+    // Standard library
+    "context"
+    "log"
+    "net"
+
+    // Third-party
+    "google.golang.org/grpc"
+    "go.opencensus.io/trace"
+
+    // Internal proto stubs
+    pb "github.com/GoogleCloudPlatform/microservices-demo/src/checkoutservice/genproto"
+)
+```
+
+### Node.js services
+
+```javascript
+// Built-in
+const path = require('path');
+
+// Third-party
+const grpc = require('@grpc/grpc-js');
+const protoLoader = require('@grpc/proto-loader');
+
+// Local
+const charge = require('./charge');
+```
+
+## Best Practices
+
+1. **One service, one directory**: Never share source code across service directories
+2. **Proto is the contract**: Service interfaces live only in `pb/demo.proto`
+3. **Generated code is committed**: `genproto/` is version controlled
+4. **Environment over hardcode**: All service addresses come from environment variables
+5. **Dockerfile per service**: Each service builds independently
+6. **Tests alongside source**: Unit tests in the same directory as the code they test
+7. **Kubernetes manifest per service**: One YAML file per service in `kubernetes-manifests/`

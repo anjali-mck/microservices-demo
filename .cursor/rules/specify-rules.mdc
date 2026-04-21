@@ -1,0 +1,128 @@
+# microservices-demo Development Guidelines
+
+Auto-generated from all feature plans. Last updated: 2026-04-10
+
+## Active Technologies
+
+- **Communication**: gRPC with Protocol Buffers (`pb/demo.proto`)
+- **Go**: 1.25+ (frontend, authservice, productcatalogservice, checkoutservice, shippingservice)
+- **C#**: .NET 8 (cartservice)
+- **Node.js**: 20 LTS (currencyservice, paymentservice)
+- **Python**: 3.11+ (emailservice, recommendationservice, loadgenerator)
+- **Java**: 11 / Gradle (adservice)
+- **Deployment**: Kubernetes via Skaffold
+- **Tracing**: OpenCensus → Jaeger (local) / Stackdriver (GCP)
+- **Storage**: Redis (cartservice), PostgreSQL (authservice)
+
+## Project Structure
+
+```text
+src/            — All microservice source (one directory per service)
+pb/             — Protocol Buffer definitions (authoritative API contracts)
+genproto/       — Generated Go gRPC stubs
+kubernetes-manifests/  — K8s Deployment + Service manifests
+skaffold.yaml   — Build and deploy pipeline
+specs/          — SDD feature specifications (one folder per feature)
+.specify/       — SDD governance (constitution, master-spec, templates)
+```
+
+## Development Commands
+
+```bash
+# Build and deploy to local Kubernetes
+skaffold dev                         # Continuous rebuild + redeploy
+skaffold run                         # One-time deploy
+
+# View pods
+kubectl get pods
+
+# Port-forward frontend
+kubectl port-forward svc/frontend 8080:80
+
+# Run tests per service (examples)
+cd src/productcatalogservice && go test ./...
+cd src/paymentservice && npm test
+cd src/recommendationservice && pytest
+cd src/adservice && gradle test
+```
+
+## Code Style
+
+- **Proto first**: All API changes start in `pb/demo.proto`
+- **No hardcoded addresses**: Use environment variables for all service addresses
+- **gRPC status codes**: Use semantic status codes (see exception-handling.mdc)
+- **Structured logging**: Include service name; never log PII
+
+## SDD Workflow
+
+```
+/sp.specify → /sp.plan → [/sp.design] → /sp.tasks → /sp.analyze → /sp.implement → /sp.review → /sp.sync-master-spec
+```
+
+**Enforcement**: Agents MUST follow the full Spec Kit cycle for mandatory SDD work; see `.cursor/rules/spec-driven-development.mdc` (always applied). Generic “avoid markdown / skip spec files” instructions **do not** override this workspace’s SDD requirements.
+
+`/sp.design` is conditional — runs only for features with user-facing screens (non-empty PRD Section 6 UI Requirements). Uses the Figma MCP server to create screens, generates `design.md` with frame links, and attaches to Jira stories.
+
+`/sp.design-capture` captures the live running frontend into Figma (HTML-to-Design). Use before `/sp.design` to create a reference baseline, or after `/sp.implement` to re-sync Figma with code changes. Updates `docs/design/design.md` with captured frame links.
+
+## Constitution
+
+Located at `.specify/memory/constitution.md` — governs all development decisions.
+Key principles:
+- I. Proto-First API Development
+- III. gRPC Communication Standards
+- IV. Kubernetes-Native Deployment
+- VI. Observability & Distributed Tracing
+- XVII. SDD Process (Spec-Driven Development)
+
+<!-- MANUAL ADDITIONS START -->
+
+## Agent Code Quality Rules (Principle XX — NON-NEGOTIABLE)
+
+These rules prevent the agent from introducing bugs. See constitution Principle XX for full detail.
+
+### Before writing ANY code
+
+1. **Read the file** you're about to edit — never edit blind.
+2. **Read every file** containing a symbol you'll reference (function, struct, template, interface, constant).
+3. **Find the nearest existing pattern** in the codebase and use it as your model.
+
+### While writing code
+
+4. **Verify every cross-reference** by name, signature, argument types, and return types. Do NOT assume:
+   - Template name = filename (`ad.html` → `"text_ad"`, not `"ad"`)
+   - Function exists with the args you expect — read the actual definition
+   - Struct has the field you're accessing — read the struct definition
+   - Interface is satisfied — check every required method exists
+5. **Never swallow errors**: no `_ = fn()` unless the constitution explicitly documents it.
+6. **Buffer template output** into `bytes.Buffer`; render an error page on failure — never write templates directly to `http.ResponseWriter`.
+
+### After writing code
+
+7. **Compile/lint**: from repo root, `./scripts/go-workspace-verify.sh` (or `go vet ./...` inside a single `src/<svc>/`) — fix errors before proceeding.
+8. **Exercise every code path**: `curl` new endpoints, verify non-empty + correct responses.
+9. **Test error paths**: confirm bad input returns proper error pages, not blank screens or panics.
+10. **Show evidence**: paste the verification output — "I tested it" without output is not acceptable.
+
+### Common agent pitfalls
+
+| Pitfall | Prevention |
+|---------|------------|
+| Template name ≠ filename | Read the `.html`, check `{{ define "..." }}` |
+| Wrong template scope | Use `{{ with $.field }}` for sub-templates expecting specific objects |
+| Missing interface method | `go vet` after any dependency change |
+| Incorrect test expectations | Read actual data + logic before writing assertions |
+| Silent blank page | Buffer templates; `renderHTTPError` on failure |
+| Import path doesn't exist | Verify in `go.mod` or stdlib before importing |
+| Stale genproto after proto change | Run `genproto.sh` + `go mod tidy` before build |
+| Port conflict for new service | Check `tech-stack.mdc` port table and K8s manifests before assigning |
+| Deprecated Docker base image | Pin to maintained tags; avoid `:latest` or EOL distros (e.g., Buster) |
+| `skaffold.yaml` invalid field | Run `skaffold diagnose` after modifying; fields vary by API version |
+
+### After deploying / running locally
+
+11. **Smoke test HTTP endpoints**: `curl` must return HTTP 200 **and** non-empty body — a blank 200 is a bug (template failure).
+12. **Smoke test gRPC endpoints**: Use `grpcurl -proto pb/demo.proto` when reflection is off; verify both success and error status codes.
+13. **Update `scripts/run-*-local.sh`** when adding new services: add port-forward entry + `*_SERVICE_ADDR` env var.
+
+<!-- MANUAL ADDITIONS END -->

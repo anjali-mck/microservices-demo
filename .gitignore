@@ -1,0 +1,19 @@
+# Ephemeral PRD/BRD drafts for /sp.prd (deleted after successful Confluence publish)
+docs/.specify-staging/
+
+# Semgrep MCP / CLI log when SEMGREP_LOG_FILE is set under the repo (see .cursor/mcp.json)
+.semgrep/
+
+bin/
+pkg/
+.DS_Store
+*.pyc
+*.swp
+*~
+.vscode/
+.vs/
+.idea
+.skaffold-*.yaml
+.kubernetes-manifests-*/
+.project
+.eclipse.buildship.core.prefs

@@ -1,0 +1,59 @@
+# Spec Folder Management Rules
+
+**Status**: Active  
+**Created**: 2025-12-08  
+**Enforcement**: Mandatory
+
+## Rule: 1 Branch = 1 Spec Folder Only
+
+**Enforcement**: New spec folders should ONLY be created with `/sp.specify` command, NOT with `/sp.clarify` or any other command.
+
+### Rationale
+
+- `/sp.clarify` is for clarifying existing specifications, not creating new ones
+- `/sp.specify` is the proper command for creating new feature specifications
+- Multiple spec folders per branch create confusion and maintenance overhead
+- Single spec folder per branch maintains clear feature boundaries
+
+### Implementation Requirements
+
+**For `/sp.clarify` command**:
+1. MUST check if spec folder exists for current branch using `check-prerequisites.sh`
+2. MUST use existing spec folder if found
+3. MUST NOT create new spec folder
+4. MUST update existing spec.md in current branch's spec folder
+5. If no spec folder exists, MUST abort with error: "No spec folder found. Please run `/sp.specify` first to create a new feature specification."
+
+**For `/sp.specify` command**:
+1. MUST check if spec folder already exists for current branch using `check-prerequisites.sh`
+2. If exists, MUST warn user and ask for confirmation before overwriting
+3. If not exists, MUST create new spec folder
+4. MUST be the only command that creates new spec folders
+
+### Detection Logic
+
+```bash
+# Check for existing spec folder
+FEATURE_DIR=$(find specs/ -name "spec.md" -type f | head -1 | xargs dirname)
+if [ -n "$FEATURE_DIR" ]; then
+  echo "Existing spec folder found: $FEATURE_DIR"
+  echo "Use this folder for clarification instead of creating new one"
+fi
+```
+
+### Example Workflow
+
+**Correct Workflow**:
+1. User runs `/sp.specify` → Creates `specs/002-refactor-design-inputs/`
+2. User runs `/sp.clarify` → Updates `specs/002-refactor-design-inputs/spec.md`
+3. User runs `/sp.plan` → Updates `specs/002-refactor-design-inputs/plan.md`
+4. User runs `/sp.tasks` → Updates `specs/002-refactor-design-inputs/tasks.md`
+
+**Incorrect Workflow (Prevented)**:
+1. User runs `/sp.specify` → Creates `specs/002-refactor-design-inputs/`
+2. User runs `/sp.clarify` → ❌ Should NOT create `specs/003-new-feature/`
+3. Instead, `/sp.clarify` should update existing `specs/002-refactor-design-inputs/spec.md`
+
+### History
+
+- **2025-12-08**: Rule established after merging `003-dynamic-radius-expansion` into `002-refactor-design-inputs` because user started with `/sp.clarify` which incorrectly created a new spec folder.

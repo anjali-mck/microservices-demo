@@ -1,0 +1,133 @@
+# Frontend Service Patterns
+
+The `frontend` service (`src/frontend/`) is the only HTTP-facing service. It serves HTML via Go templates and proxies to backend gRPC services. These patterns prevent the most common bugs.
+
+## Template Rendering (CRITICAL)
+
+**The #1 agent-introduced bug is a blank 200 response from a template failure.**
+
+### Buffer before writing
+
+```go
+var buf bytes.Buffer
+if err := tpl.ExecuteTemplate(&buf, templateName, data); err != nil {
+    renderHTTPError(log, r, w, err, http.StatusInternalServerError)
+    return
+}
+buf.WriteTo(w)
+```
+
+Never call `tpl.ExecuteTemplate(w, ...)` directly — if the template fails mid-write, the client gets a partial/blank page with HTTP 200.
+
+### Template name != filename
+
+Template names come from `{{ define "..." }}` inside the `.html` file, **not** from the filename:
+
+| File | `{{ define "..." }}` | Handler call |
+|------|---------------------|-------------|
+| `home.html` | `"home"` | `ExecuteTemplate(&buf, "home", data)` |
+| `product.html` | `"product"` | `ExecuteTemplate(&buf, "product", data)` |
+| `ad.html` | `"text_ad"` | `ExecuteTemplate(&buf, "text_ad", data)` |
+
+**Before creating or referencing any template**: Read the `.html` file and check the `{{ define }}` name.
+
+### Template data consistency
+
+All page handlers must include common fields in their data map:
+
+```go
+data := map[string]interface{}{
+    "session_id": sessionID(r),
+    "request_id": r.Context().Value(ctxKeyRequestID{}),
+    "user_id":    userID(r),
+    "username":   username(r),
+    // ... page-specific fields
+}
+```
+
+If a field is referenced in `header.html` or other shared templates, **every handler** must provide it — otherwise the template renders an empty value silently.
+
+## Route Registration
+
+Routes are registered in `main.go` using `gorilla/mux`:
+
+```go
+r.HandleFunc("/path", svc.handlerFunc).Methods("GET", "HEAD", "POST")
+```
+
+Conventions:
+- GET + HEAD for page renders
+- POST for form submissions
+- Always wrap with the full middleware chain: `logHandler(populateAuth(ensureSessionID(handler)))`
+- New routes must be documented in the handler's godoc
+
+## Authentication Middleware
+
+Authentication is cookie-based via `populateAuth` middleware:
+
+| Cookie | Purpose | Set on |
+|--------|---------|--------|
+| `shop_session-id` | Anonymous session (cart, tracking) | First visit |
+| `shop_user-id` | Authenticated user ID | Login/Register |
+| `shop_username` | Display name | Login/Register |
+
+### Context keys
+
+```go
+userID(r)    // from ctxKeyUserID — empty string if anonymous
+username(r)  // from ctxKeyUsername — empty string if anonymous
+sessionID(r) // from ctxKeySessionID — always present
+cartID(r)    // returns userID if authenticated, else sessionID
+```
+
+### Auth-gated pages
+
+Pages that require authentication should redirect to `/login?redirect=<current_path>`. Pages that should not be visited when already authenticated (login, register) should redirect to `/`.
+
+## Cart Identifier Pattern
+
+Cart operations must use `cartID(r)` (not `sessionID(r)`) to support both anonymous and authenticated users:
+
+```go
+cart, err := fe.getCart(r.Context(), cartID(r))
+```
+
+On login/register, migrate the anonymous cart to the authenticated cart:
+
+```go
+fe.migrateCart(ctx, oldSessionID, newUserID, log)
+```
+
+## Optional Backend Connections
+
+The frontend connects to backend services via gRPC. Some connections are optional (e.g., `authservice`):
+
+```go
+if addr := os.Getenv("AUTH_SERVICE_ADDR"); addr != "" {
+    // connect
+}
+```
+
+When the optional service is not configured:
+- Auth-related routes should show a graceful message or hide navigation links
+- Never `log.Fatal` — the frontend must remain functional without optional services
+
+## Error Handling
+
+- `renderHTTPError(log, r, w, err, statusCode)` for all error responses
+- Map gRPC status codes to HTTP codes (see `exception-handling.mdc`)
+- Never return a blank page — always render the error template
+- Log the error with context (request ID, session ID, path)
+
+## Adding a New Page
+
+Checklist for adding a new page to the frontend:
+
+1. Create `templates/<page>.html` with `{{ define "<name>" }}` matching what the handler will call
+2. Verify the template parses: add it to `template.Must(template.ParseGlob(...))` or the explicit parse list
+3. Create handler in `handlers.go` following the buffer pattern above
+4. Include all common data fields (`session_id`, `user_id`, `username`, etc.)
+5. Register route in `main.go` with full middleware chain
+6. If the page has a form: handle both GET (render) and POST (submit)
+7. Update `header.html` navigation if the page should appear in the nav bar
+8. Smoke test: `curl -s` must return HTTP 200 with non-empty body

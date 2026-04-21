@@ -1,0 +1,136 @@
+# Local Development Patterns
+
+## Running Services Locally
+
+### Full cluster (Skaffold)
+
+```bash
+skaffold dev                    # Continuous rebuild + redeploy (all services)
+skaffold run                    # One-time deploy
+skaffold run -p <profile>       # Profile-scoped deploy (if configured)
+```
+
+### Single-service frontend (fastest iteration)
+
+Use `scripts/run-frontend-local.sh` to run the frontend outside the cluster while port-forwarding to backend services running in Kubernetes:
+
+```bash
+bash scripts/run-frontend-local.sh
+```
+
+This script:
+1. Port-forwards each backend service from the K8s cluster
+2. Runs `go run .` with the correct `*_SERVICE_ADDR` env vars pointing to `localhost`
+3. Disables tracing/profiling for speed
+
+**When adding a new service**, update the script:
+- Add the service to the `SERVICES` port-forward list: `<name>:<cluster-port>:<local-port>`
+- Add the `*_SERVICE_ADDR` env var to the `go run .` invocation
+
+`orderservice` is already port-forwarded (`orderservice:5250:5250`). `run-frontend-local.sh` sets **`ORDER_SERVICE_ADDR=127.0.0.1:5250`** for **`GET /orders`** (`ListOrders`). In-cluster: **`kubernetes-manifests/frontend.yaml`** defines **`ORDER_SERVICE_ADDR=orderservice:5250`**.
+
+### Single-service Skaffold build
+
+To rebuild only one service without redeploying everything:
+
+```bash
+skaffold build -b <service>     # Build one image
+skaffold run -b <service>       # Build and deploy one service
+```
+
+## Smoke Testing
+
+After any change, verify the service is healthy before proceeding.
+
+### HTTP (frontend)
+
+```bash
+# Basic health
+curl -sf http://localhost:8080/_healthz && echo "OK" || echo "FAIL"
+
+# Page renders with content (catches blank-page bugs)
+BODY=$(curl -s http://localhost:8080/)
+[ ${#BODY} -gt 100 ] && echo "OK: ${#BODY} bytes" || echo "FAIL: empty/tiny body (${#BODY} bytes)"
+
+# Specific page
+curl -s -o /dev/null -w "%{http_code} size=%{size_download}" http://localhost:8080/search?q=test
+```
+
+### gRPC (backend services)
+
+When gRPC reflection is disabled (default in this project), use `-proto`:
+
+```bash
+# AuthService
+grpcurl -plaintext -proto pb/demo.proto \
+  -d '{"username":"testuser"}' \
+  localhost:5150 hipstershop.AuthService/Login
+
+# OrderService — CreateOrder
+grpcurl -plaintext -proto pb/demo.proto \
+  -d '{"user_id":"u1","email":"t@t.com","order_result":{"order_id":"o1","shipping_tracking_id":"TRK1","shipping_cost":{"currency_code":"USD","units":8,"nanos":990000000},"shipping_address":{"street_address":"123 Main","city":"NYC","state":"NY","country":"US","zip_code":10001},"items":[{"item":{"product_id":"OLJCESPC7Z","quantity":1},"cost":{"currency_code":"USD","units":19,"nanos":990000000}}]},"currency_code":"USD","payment_method":"Visa 4242","transaction_id":"txn1"}' \
+  localhost:5250 hipstershop.OrderService/CreateOrder
+
+# OrderService — ListOrders / GetOrder
+grpcurl -plaintext -proto pb/demo.proto -d '{"user_id":"u1"}' localhost:5250 hipstershop.OrderService/ListOrders
+grpcurl -plaintext -proto pb/demo.proto -d '{"order_id":"o1","user_id":"u1"}' localhost:5250 hipstershop.OrderService/GetOrder
+```
+
+### Verify non-empty responses
+
+A blank HTTP 200 is a common template-rendering bug. Always check both status code AND body size:
+
+```bash
+STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/some-page)
+SIZE=$(curl -s http://localhost:8080/some-page | wc -c)
+[ "$STATUS" = "200" ] && [ "$SIZE" -gt 100 ] && echo "PASS" || echo "FAIL: status=$STATUS size=$SIZE"
+```
+
+## Common Pitfalls
+
+| Pitfall | Symptom | Fix |
+|---------|---------|-----|
+| `scaffold` instead of `skaffold` | `command not found` | Use `skaffold` (with a 'k') |
+| Port 8080 already in use | `bind: address already in use` | `lsof -ti:8080 \| xargs kill` then retry |
+| Slow first `go run .` | 30-60s initial compile | Expected; subsequent runs are fast (cached) |
+| `image already exists` in Docker | Skaffold build fails | `docker system prune` or `docker rmi <image>` |
+| Deprecated Docker base image | `manifest unknown` during build | Update to maintained tag (never use `:latest` or EOL distros) |
+| `skaffold.yaml` schema error | `field X is not valid` | Check `skaffold schema list`; fields vary by API version |
+| Python/pip PEP 668 error | `externally-managed-environment` | Use `python3 -m venv .venv && source .venv/bin/activate` |
+| ARM/Apple Silicon build failure | grpc_health_probe exec format error | Ensure Dockerfile uses `${TARGETARCH}` not hardcoded `amd64` |
+| Stale genproto after proto change | Build uses old RPC signatures | Run `genproto.sh` in each affected service |
+| Multiple terminals with Skaffold | Ambiguous "which run is current" | Check terminal metadata; `skaffold dev` in only one terminal |
+
+## Docker Base Image Policy
+
+- Pin to specific maintained tags: `golang:1.25-alpine`, `node:20-alpine`, `python:3.11-slim`
+- Never use `:latest` — it breaks reproducibility
+- Avoid EOL distributions (Debian Buster, Ubuntu 18.04, etc.)
+- For multi-arch support: always use `ARG TARGETARCH` and `${TARGETARCH}` in download URLs
+
+## Process Management
+
+```bash
+# Kill process on a specific port
+lsof -ti:<port> | xargs kill -9
+
+# Find all kubectl port-forwards
+ps aux | grep 'kubectl port-forward'
+
+# Clean up all port-forwards
+pkill -f 'kubectl port-forward'
+```
+
+## Environment Variables
+
+All services are configured via env vars. When running locally:
+
+| Variable | Format | Example |
+|----------|--------|---------|
+| `PORT` | port number | `8080` |
+| `*_SERVICE_ADDR` | `host:port` | `localhost:7070` |
+| `DISABLE_TRACING` | `1` to disable | `1` |
+| `DISABLE_PROFILER` | `1` to disable | `1` |
+| `DISABLE_STATS` | `1` to disable | `1` |
+
+Never hardcode service addresses — always use env vars (see `kubernetes-patterns.mdc`).

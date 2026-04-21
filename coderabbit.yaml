@@ -1,0 +1,71 @@
+# CodeRabbit Configuration — SDD Integration
+# Constitution Principle XVII: CodeRabbit Automated Code Review
+#
+# This file configures CodeRabbit for Spec-Driven Development (SDD) workflows.
+# CodeRabbit reviews code against specifications, constitution principles, and
+# architectural patterns defined in this repository.
+
+language: en-US
+
+reviews:
+  profile: chill
+  high_level_summary: true
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_instructions:
+    - path: "src/adapters/**"
+      instructions: |
+        Adapter code MUST implement port interfaces from src/notifications/ports/.
+        Adapters MUST NOT contain entities or repositories.
+        Adapters MUST NOT access the database directly.
+        Each adapter channel service implements a port interface (e.g., SmsSenderPort).
+        Verify proper provider API authentication and error handling.
+
+    - path: "src/notifications/**"
+      instructions: |
+        Domain layer owns all entities, repositories, and port interfaces.
+        Services MUST use custom repositories (not TypeORM Repository directly).
+        Services MUST call port interfaces, never provider-specific services.
+        Verify idempotency checks by (idempotencyKey, channel) before dispatch.
+        Verify audit trail creation for every dispatch.
+
+    - path: "src/common/guards/**"
+      instructions: |
+        JwtAuthGuard performs lightweight JWT introspection only (NO signature
+        verification). Checks: Authorization header exists, Bearer format,
+        token expiry, user_id claim extraction. Must NOT use jwt.verify().
+
+    - path: "src/common/decorators/**"
+      instructions: |
+        @AuthUserId() decorator reads request.jwtClaims.userId.
+        Must return string | undefined.
+
+    - path: "src/database/migrations/**"
+      instructions: |
+        GCP Cloud SQL Safe: NO CREATE SCHEMA, NO CREATE EXTENSION, NO SSL config.
+        Schema name from DB_SCHEMA env var. Must be idempotent (IF NOT EXISTS).
+        Must NOT assume superuser privileges.
+
+    - path: "**/*.dto.ts"
+      instructions: |
+        Request DTOs must use class-validator decorators for all fields.
+        Response DTOs must use class-transformer @Expose/@Exclude.
+        Entities must NEVER be returned directly from controllers.
+
+    - path: "**/*.spec.ts"
+      instructions: |
+        Tests must follow Arrange-Act-Assert (Given-When-Then) pattern.
+        Services mock repositories and ports.
+        Controllers mock service layer.
+        Repository tests mock DataSource.
+        Verify both happy path and error cases.
+
+knowledge_base:
+  learnings:
+    scope: auto
+  issues:
+    scope: auto
+  pull_requests:
+    scope: auto

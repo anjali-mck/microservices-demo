@@ -1,0 +1,42 @@
+---
+description: CodeRabbit CLI integration for automated code review in SDD workflows
+globs:
+alwaysApply: true
+---
+
+## CodeRabbit CLI — Automated Code Review
+
+CodeRabbit CLI (`cr` / `coderabbit`) is installed at `~/.local/bin/coderabbit` and
+provides AI-powered code review as part of the SDD workflow.
+
+### Usage
+
+After implementation, run code review on uncommitted changes:
+
+```bash
+cr review --prompt-only -t uncommitted
+```
+
+Flags:
+- `--prompt-only`: Minimal AI-agent-optimized output (token-efficient)
+- `--plain`: Detailed human-readable output with fix suggestions
+- `-t uncommitted`: Review only uncommitted changes (most common)
+- `-t committed`: Review only committed changes on current branch
+- `-t all`: Review both committed and uncommitted (default)
+- `-c <file>`: Pass additional context files (e.g., spec.md, plan.md)
+- `--base <branch>`: Compare against a specific base branch
+
+### SDD Integration
+
+Run `/sp.review` after `/sp.implement` to:
+1. Execute CodeRabbit review on uncommitted changes
+2. Parse findings into categorized tasks
+3. Inject review tasks into the feature's `tasks.md`
+4. Run `/sp.implement` again to fix all issues
+
+### Rules
+
+- NEVER run CodeRabbit more than 3 times on the same set of changes
+- ALWAYS use `--prompt-only` when running programmatically (not interactively)
+- ALWAYS pass spec/plan context via `-c` flag when available
+- CodeRabbit reviews complement (do NOT replace) TDD and manual review

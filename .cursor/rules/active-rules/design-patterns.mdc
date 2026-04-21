@@ -1,0 +1,168 @@
+# Design System & Figma Patterns
+
+The Online Boutique uses Figma (via the Figma MCP server) for UI design.
+These patterns ensure consistency between designs and implementation.
+
+## Figma MCP Server
+
+The project has a workspace-level Figma MCP configured in `.cursor/mcp.json`.
+Use the `Figma` MCP server for all design operations.
+
+Key tools:
+- `create_new_file` — create a new Figma Design file
+- `use_figma` — create/edit/inspect any Figma object (frames, components, text, etc.)
+- `search_design_system` — find existing components in connected libraries
+- `get_design_context` — extract layout/styling from a Figma frame (for implementation)
+- `get_screenshot` — capture a frame as an image
+- `generate_diagram` — create FigJam diagrams from Mermaid syntax
+- `generate_figma_design` — capture live HTML pages into Figma (used by `/sp.design-capture`)
+
+## Live Capture Workflow
+
+Use `/sp.design-capture` to sync the Figma reference with the live frontend:
+- **Initial**: `/sp.design-capture --new "Project — Screen Reference"` — creates file + captures all routes
+- **Update**: `/sp.design-capture --update` — re-captures all routes after code changes
+- **Selective**: `/sp.design-capture --pages "/login,/register"` — capture specific new pages
+- Captured screens are pixel-perfect: real typography, images, spacing from the running browser
+- Reference file: `docs/design/design.md` maps routes to Figma frame node IDs
+
+## Design-to-Code Mapping
+
+Every Figma screen maps to a Go HTML template in `src/frontend/templates/`:
+
+| Figma convention | Code equivalent |
+|-----------------|-----------------|
+| Frame name (e.g., "Login — Default") | Template `{{ define "login" }}` in `login.html` |
+| Frame states (Error, Loading, Empty) | Conditional blocks in the template (`{{ if .Error }}`) |
+| Auto-layout container | Go template struct passed to `ExecuteTemplate` |
+| Text layer with `{{ variable }}` | Go template variable `{{ .FieldName }}` |
+| Button with link annotation | `<a>` or `<form>` with `action` attribute |
+
+## Token-accurate implementation (whenever you write or change frontend code)
+
+This applies to **any** implementation path: `/sp.implement`, `/sp.feature-build`, ad-hoc edits, or PDLC — not only a separate “design command.” If the feature has **`specs/<feature>/design.md`**, that file’s **Design Tokens** table and screen specs are **authoritative** for user-visible UI.
+
+### Before / during coding
+
+1. Open **`specs/**/design.md`** for the feature. Use **Design Tokens** for hex colors, radii, shadows, typography.
+2. If the doc links **Figma** frames, use the Figma MCP **`get_design_context`** when you need layout detail; **normalize** to the repo tokens in `design.md` when they differ.
+3. Prefer **dedicated CSS** in `src/frontend/static/styles/<feature>.css` over Bootstrap utility colors for **branded** surfaces (badges, teal links, outlined CTAs). Reuse existing patterns (e.g. **`.ob-status-badge`**, **`orders.css`**) when the feature matches.
+
+### Status badges (and similar pills)
+
+- Do **not** use Bootstrap `badge-success` / `badge-primary` when `design.md` specifies exact text/background pairs.
+- Use **`.ob-status-badge`** + **`.ob-status-badge--delivered`**, **`--shipped`**, **`--processing`**, **`--confirmed`**, **`--cancelled`**, etc., per the feature’s `design.md`.
+- Pill: **border-radius ~14px**, padding ~**6px 14px**, **font-weight: 500**, **~13px** text.
+
+### Layout (order history and aligned screens)
+
+- Content **max-width 1200px**, centered; page background **`#F0F0F0`**; cards **`#FFFFFF`**, **8px** radius, shadow **`0 2px 8px rgba(0,0,0,0.08)`**.
+- Primary accent / links / outlined CTAs: **`#4CC8C6`**. Nav “My Orders” (when specified): **Roboto** **15px** **Medium**, active state **teal**.
+
+### Pagination copy
+
+- When the API exposes a **per-user total** (e.g. `ListOrdersResponse.total_count`), render **“Showing X–Y of Z orders”** as in `design.md`.
+- Keep **cursor** pagination; use an **`offset`** query param if needed so **X–Y** stays correct across **Load more**.
+
+### Navigation active state
+
+- Pass a template flag (e.g. **`nav_orders_active`**) from handlers that own those routes; style per `design.md` (e.g. **`.ob-nav-orders--active`**).
+
+### After coding
+
+- Compare the page to **Figma** and the **`design.md` screen checklist** (headings, counts, empty state, buttons).
+- If **proto** changes are required for UX (e.g. `total_count`), update **`pb/demo.proto`**, regenerate **all** affected `genproto/` trees (modern `protoc`: `--go_out` / `--go-grpc_out`, `paths=source_relative`), then rebuild.
+
+## Screen Naming Convention
+
+Figma frame names follow this pattern:
+```
+<Screen Name> — <State>
+```
+
+Examples:
+- `Login — Default`
+- `Login — Error (invalid username)`
+- `Login — Loading`
+- `Registration — Default`
+- `Registration — Success`
+
+States every screen must have:
+1. **Default** — normal interactive state
+2. **Loading** — while waiting for server response
+3. **Error** — validation or server error displayed
+4. **Empty** — no data / first-time use (when applicable)
+5. **Success** — action completed (when applicable)
+
+## Design File Structure
+
+Each feature's designs live in a **single Figma design file** (never separate FigJam files). **`/sp.design` default** (see `.cursor/commands/sp.design.md`):
+
+```
+Page 1: "<Feature> — Screens"   high-fidelity frames only (duplicate baseline + deltas)
+```
+
+Optional extras (only if product explicitly asks): a **User Flows** page (`use_figma` rectangles/arrows — not `generate_diagram` FigJam), or feature-local **Components**. **Developer handoff** belongs in **`specs/<feature>/design.md`**, not a separate Figma page.
+
+For incremental UI (e.g. new CTA on order detail): **duplicate** the live-captured baseline frame from `docs/design/design.md`, then edit the clone so typography and colors stay accurate.
+
+## Design Reference Files (Developer Handoff)
+
+After designing, a `design.md` file is created in the feature's spec folder:
+```
+specs/<feature>/design.md
+```
+
+This file is the **primary implementation spec** for frontend developers. Each screen has:
+- Template file name and `{{ define }}` name
+- HTTP route and handler function name
+- Data fields required from backend (with source gRPC service)
+- All states to implement with their Figma frame links
+- Interaction notes (click targets, form submissions, navigation)
+
+Implementation reads this file during `/sp.implement` — it contains enough detail to build every screen without opening Figma.
+
+## Viewport Sizes
+
+| Target | Width | Height |
+|--------|-------|--------|
+| Desktop (primary) | 1440px | Content height |
+| Tablet (optional) | 768px | Content height |
+| Mobile (optional) | 375px | 812px |
+
+Online Boutique is desktop-primary. Mobile layouts are nice-to-have, not required.
+
+## Visual Language (Online Boutique)
+
+When no design system is connected, follow these defaults:
+
+- **Layout**: Centered content, max-width 1200px, 24px horizontal padding
+- **Grid**: 8px spacing unit (all margins/padding are multiples of 8)
+- **Typography**: System font stack, 16px base, 1.5 line-height
+- **Colors**: Neutral grays for chrome, single accent color for CTAs
+- **Cards**: Light border or subtle shadow, 12px border-radius, 16px internal padding
+- **Forms**: Stacked labels, full-width inputs on mobile, inline validation messages
+- **Buttons**: Primary (filled accent), Secondary (outlined), Ghost (text-only)
+- **Feedback**: Success = green banner, Error = red banner, Info = blue banner
+
+## Attaching Designs to Jira
+
+When designs are ready, attach to the Jira story via `addCommentToJiraIssue`:
+- Include the Figma file URL
+- Link each screen frame directly
+- Reference the local `design.md` path
+
+This allows product managers and developers to review designs directly in the Jira workflow.
+
+## Implementation Checklist (for /sp.implement and any frontend code change)
+
+When implementing from designs — **including tasks created outside `/sp.implement`**:
+
+1. Open `design.md` and identify all screens to implement
+2. Apply **Token-accurate implementation** (section above) for every new/changed template and CSS file
+3. For each screen, call `get_design_context` on the Figma frame URL when layout detail is needed
+4. Create HTML templates matching the Figma frame names
+5. Implement all states shown in the design (error, loading, empty)
+6. Verify template names match `{{ define "..." }}` conventions
+7. Buffer all template rendering into `bytes.Buffer` (per frontend-patterns.mdc)
+8. Compare final implementation against Figma screenshots for visual parity

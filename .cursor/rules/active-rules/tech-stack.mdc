@@ -1,0 +1,136 @@
+# Online Boutique — Technology Stack Reference
+
+## Polyglot Service Stack
+
+This is a **polyglot microservices application**. Each service has its own language and runtime.
+Do NOT assume all services use the same technology.
+
+### Services and Languages
+
+| Service | Language | Runtime | Build |
+|---------|----------|---------|-------|
+| `frontend` | Go 1.25+ | Container | `go build` |
+| `authservice` | Go 1.25+ | Container | `go build` |
+| `orderservice` | Go 1.25+ | Container | `go build` |
+| `cartservice` | C# (.NET 8) | Container | `dotnet build` |
+| `productcatalogservice` | Go 1.25+ | Container | `go build` |
+| `currencyservice` | Node.js 20 LTS | Container | npm |
+| `paymentservice` | Node.js 20 LTS | Container | npm |
+| `shippingservice` | Go 1.25+ | Container | `go build` |
+| `emailservice` | Python 3.11+ | Container | pip |
+| `checkoutservice` | Go 1.25+ | Container | `go build` |
+| `recommendationservice` | Python 3.11+ | Container | pip |
+| `adservice` | Java 11 | Container | Gradle |
+| `loadgenerator` | Python 3.11+ / Locust | Container | pip |
+
+## Inter-Service Communication
+
+- **Protocol**: gRPC (all inter-service calls)
+- **API Contracts**: Protocol Buffers — `pb/demo.proto` is the authoritative contract
+- **Generated Code**: `genproto/` (Go stubs) — regenerated from `pb/demo.proto`
+- **Health Checks**: gRPC health check protocol (`grpc.health.v1`)
+- **External HTTP**: Only `frontend` exposes HTTP (port 8080) to end users
+
+## Infrastructure & Deployment
+
+- **Container Orchestration**: Kubernetes (local via Docker Desktop, cloud via GKE)
+- **Build & Deploy Tool**: Skaffold (`skaffold.yaml` is the canonical build config)
+- **Service Mesh**: Istio (optional — `istio-manifests/`)
+- **Manifests**: `kubernetes-manifests/` — Deployment, Service, ConfigMap per service
+- **Redis**: Used by `cartservice` for cart storage (Kubernetes Deployment)
+- **PostgreSQL**: Used by `authservice` and `orderservice` for persistent storage (Kubernetes Deployments)
+- **CI/CD**: GitHub Actions (`.github/workflows/`)
+
+## Observability Stack
+
+- **Distributed Tracing**: OpenCensus (instrumented in Go, Node.js, Python, Java, C# services)
+- **Trace Export**: Jaeger (local) / Stackdriver (GCP)
+- **Metrics**: Prometheus format via `frontend /metrics` endpoint
+- **APM**: Stackdriver Profiler, Debugger, Trace (when running on GCP)
+- **Log Format**: Structured logging per service; trace ID propagation across all services
+
+## Per-Language Testing Frameworks
+
+| Language | Unit Test Framework | Mocking |
+|----------|--------------------|---------| 
+| Go | `testing` + `testify` | Interface-based mocks |
+| C# | xUnit / NUnit | Moq |
+| Node.js | Jest | jest.fn() / sinon |
+| Python | pytest | `unittest.mock` |
+| Java | JUnit 5 | Mockito |
+
+## Key File Locations
+
+```
+pb/demo.proto              — authoritative gRPC API contracts
+genproto/                  — generated Go gRPC stubs
+kubernetes-manifests/      — K8s Deployment + Service + ConfigMap per service
+skaffold.yaml              — build and deploy pipeline
+src/
+  frontend/                — Go HTTP frontend
+  cartservice/             — C# + Redis cart
+  productcatalogservice/   — Go product catalog
+  currencyservice/         — Node.js currency conversion
+  paymentservice/          — Node.js mock payment
+  shippingservice/         — Go shipping estimates
+  emailservice/            — Python email (mock)
+  checkoutservice/         — Go checkout orchestrator
+  recommendationservice/   — Python recommendations
+  authservice/             — Go user authentication + PostgreSQL
+  orderservice/            — Go order management + PostgreSQL
+  adservice/               — Java contextual ads
+  loadgenerator/           — Python/Locust load gen
+```
+
+## Local Development
+
+```bash
+# Full cluster (requires Kubernetes cluster running)
+skaffold dev                    # Continuous rebuild + redeploy
+
+# Quick one-time deploy
+skaffold run
+
+# Verify all pods running
+kubectl get pods
+
+# Access frontend
+kubectl port-forward svc/frontend 8080:80
+# then open http://localhost:8080
+```
+
+## Service Port Assignments
+
+| Service | Port | Protocol |
+|---------|------|----------|
+| `frontend` | 8080 | HTTP |
+| `cartservice` | 7070 | gRPC |
+| `productcatalogservice` | 3550 | gRPC |
+| `currencyservice` | 7000 | gRPC |
+| `paymentservice` | 50051 | gRPC | ¹
+| `shippingservice` | 50051 | gRPC | ¹
+| `emailservice` | 8080 | gRPC |
+| `checkoutservice` | 5050 | gRPC |
+| `recommendationservice` | 8080 | gRPC |
+| `authservice` | 5150 | gRPC |
+| `orderservice` | 5250 | gRPC |
+| `adservice` | 9555 | gRPC |
+
+¹ `paymentservice` and `shippingservice` share port 50051 — this is safe because they run in separate pods. New services must NOT reuse this port.
+
+## Dependency Management
+
+| Language | Dependency File | Lock File |
+|----------|----------------|-----------|
+| Go | `go.mod` | `go.sum` |
+| C# | `*.csproj` | — |
+| Node.js | `package.json` | `package-lock.json` |
+| Python | `requirements.txt` | — |
+| Java | `build.gradle` | — |
+
+## Security Notes
+
+- NEVER hardcode service addresses — use environment variables (e.g. `PRODUCT_CATALOG_SERVICE_ADDR`)
+- Containers MUST NOT run as root
+- No real credentials, card data, or email addresses are used — this is a mock application
+- Istio mTLS enforces encryption between services when enabled

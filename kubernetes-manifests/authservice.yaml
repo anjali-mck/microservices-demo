@@ -1,0 +1,127 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: authservice
+spec:
+  selector:
+    matchLabels:
+      app: authservice
+  template:
+    metadata:
+      labels:
+        app: authservice
+    spec:
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:15-alpine
+          command:
+            - sh
+            - -c
+            - until pg_isready -h auth-postgres -U authservice; do sleep 2; done
+      containers:
+        - name: server
+          image: authservice
+          ports:
+          - containerPort: 5150
+          readinessProbe:
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            exec:
+              command: ["/bin/grpc_health_probe", "-addr=:5150", "-rpc-timeout=3s"]
+          livenessProbe:
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            exec:
+              command: ["/bin/grpc_health_probe", "-addr=:5150", "-rpc-timeout=3s"]
+          env:
+          - name: PORT
+            value: "5150"
+          - name: DATABASE_URL
+            value: "postgres://authservice:authservice@auth-postgres:5432/authservice?sslmode=disable"
+          - name: DISABLE_STATS
+            value: "1"
+          - name: DISABLE_TRACING
+            value: "1"
+          - name: DISABLE_PROFILER
+            value: "1"
+          # - name: JAEGER_SERVICE_ADDR
+          #   value: "jaeger-collector:14268"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: authservice
+spec:
+  type: ClusterIP
+  selector:
+    app: authservice
+  ports:
+  - name: grpc
+    port: 5150
+    targetPort: 5150
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-postgres
+spec:
+  selector:
+    matchLabels:
+      app: auth-postgres
+  template:
+    metadata:
+      labels:
+        app: auth-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+          - containerPort: 5432
+          env:
+          - name: POSTGRES_USER
+            value: "authservice"
+          - name: POSTGRES_PASSWORD
+            value: "authservice"
+          - name: POSTGRES_DB
+            value: "authservice"
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "authservice"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          volumeMounts:
+          - name: auth-data
+            mountPath: /var/lib/postgresql/data
+      volumes:
+      - name: auth-data
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-postgres
+spec:
+  type: ClusterIP
+  selector:
+    app: auth-postgres
+  ports:
+  - name: postgres
+    port: 5432
+    targetPort: 5432

@@ -1,0 +1,21 @@
+<!--
+ Copyright 2020 Google LLC
+ Licensed under the Apache License, Version 2.0
+-->
+
+{{ define "order_not_found" }}
+    {{ template "header" . }}
+    <div {{ with $.platform_css }} class="{{.}}" {{ end }}>
+        <span class="platform-flag">{{$.platform_name}}</span>
+    </div>
+    <main role="main" class="orders-page">
+        <div class="orders-page__wrap">
+            <div class="orders-empty" style="background: #fae8ea; border-radius: 8px; padding: 40px 24px;">
+                <h2 class="orders-empty__title" style="color: #db3545;">Order not found</h2>
+                <p class="orders-empty__text">We couldn&apos;t find that order, or it may belong to another account.</p>
+                <a class="ob-btn-teal-solid" href="/orders">Go to My Orders</a>
+            </div>
+        </div>
+    </main>
+    {{ template "footer" . }}
+{{ end }}

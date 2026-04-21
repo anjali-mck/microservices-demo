@@ -1,0 +1,28 @@
+---
+alwaysApply: true
+---
+
+## Codebase navigation
+
+This project uses `roam` for codebase comprehension. Always prefer roam over Glob/Grep/Read exploration.
+
+**PREFERRED**: Use the `user-roam-code` MCP server via `CallMcpTool` for structured JSON responses.
+**FALLBACK**: Use `roam <command>` in a shell when MCP is unavailable.
+
+Before modifying any code:
+1. First time in the repo: `roam_understand` (MCP) or `roam understand` (CLI)
+2. Find a symbol: `roam_search_symbol` (MCP) or `roam search <pattern>` (CLI)
+3. Before changing a symbol: `roam_prepare_change` (MCP) or `roam preflight <name>` (CLI)
+4. Need files to read: `roam_context` (MCP) or `roam context <name>` (CLI)
+5. Debugging a failure: `roam_diagnose` (MCP) or `roam diagnose <name>` (CLI)
+6. After making changes: `roam_diff` (MCP) or `roam diff` (CLI)
+
+Additional MCP tools: `roam_health` (0-100 score), `roam_impact` (what breaks),
+`roam_review_change` (PR risk + breaking changes + diff), `roam_file_info` (file skeleton),
+`roam_complexity_report` (complexity hotspots), `roam_deps` (file dependencies),
+`roam_batch_get` (up to 50 symbols in one call), `roam_affected_tests` (tests to update).
+
+Bundle tools (combine multiple queries): `roam_explore` (understand + context),
+`roam_prepare_change` (preflight + context + effects), `roam_review_change` (pr-risk + breaking + diff).
+
+Run `roam --help` for all CLI commands. Use `roam --json <cmd>` for structured output.
